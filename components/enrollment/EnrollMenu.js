@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CalendarDays, ChevronDown, ChevronRight, Layers, Plus, Repeat, Sparkles, Ticket } from "lucide-react";
+import { CalendarDays, ChevronDown, ChevronRight, Gift, Layers, Plus, Repeat, Sparkles, Ticket } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { hasPermission } from "@/lib/permissions";
@@ -69,6 +69,8 @@ export default function EnrollMenu({
   align = "right",
   onSelectMode,
   onSelectEvent,
+  /** A gift needs no student, so only places that are not tied to one offer it. */
+  onSelectGift,
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
@@ -184,6 +186,17 @@ export default function EnrollMenu({
                   onSelectEvent?.();
                 }}
               />
+              {onSelectGift && (
+                <EnrollMenuItem
+                  icon={Gift}
+                  label="Gift certificate"
+                  description="Services or a dollar amount, for anyone"
+                  onClick={() => {
+                    setOpen(false);
+                    onSelectGift();
+                  }}
+                />
+              )}
             </div>
           </div>
         </div>

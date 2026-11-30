@@ -38,6 +38,7 @@ const navItems = [
   },
   { name: 'Leads', href: '/leads', iconSrc: '/figma/sidebar/leads.svg', iconSize: 20, labelStyle: 'regular' },
   { name: 'Customers', href: '/settings/users-roles/customers', iconSrc: '/figma/sidebar/customers.svg', iconSize: 20, labelStyle: 'regular' },
+  { name: 'Gifts', href: '/gift-certificates', iconSrc: '/figma/sidebar/gift.svg', iconSize: 20, labelStyle: 'regular' },
   {
     name: 'Calendar',
     href: '/calendar',

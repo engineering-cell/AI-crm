@@ -21,6 +21,8 @@ import { cn, formatDate, roundSessions } from "@/lib/utils";
 import { toStudioLocalDate, formatStudioDate, formatStudioTime, studioNow } from "@/lib/studioLocalDate";
 import { describeBooking, escapeHtml } from "@/lib/booking-info";
 import { deriveEffectiveStatus } from "@/lib/eventStatus";
+import { countLessons, isCountedEvent } from "@/lib/lesson-counts";
+import { layoutDayEvents } from "@/lib/day-layout";
 import { buildPackageSessionOrder, resolveEventPayment } from "@/lib/event-payment";
 import { getCurrentUserId, getEffectiveBranch } from "@/lib/auth";
 import { isOwnScope } from "@/lib/permissions";
@@ -100,6 +102,9 @@ const TIMED_EVENT_CARD_DISPLAY_HEIGHT_PX = 60;
 const TIMED_EVENT_CARD_MIN_HEIGHT_PX = 28;
 /** Vertical gap when stacking overlapping bookings (day view + FullCalendar week). */
 const TIMED_EVENT_CARD_STACK_GAP_PX = 2;
+/** Day view: how far a layered booking is indented over the one beneath it. */
+const LAYER_INDENT_PX = 28;
+const MAX_LAYER_INDENTS = 4;
 /** Week view: cards shown before "+N more" for same instructor + same time range. */
 const WEEK_SAME_SLOT_MAX_VISIBLE = 1;
 const BOOKING_CARD_SHELL_CLASS =
@@ -1635,98 +1640,18 @@ function formatTime(dateInput) {
   });
 }
 
-// Header "N today · N/wk" badge: a lesson that fell through with no charge is
-// gone; a charged cancel / charged no-show still counts (it was paid for).
-/** "P" (private / intro) vs "G" (group class) for the per-teacher counts in the day header. */
-const lessonKind = (e) => {
-  const t = e?.extendedProps?.raw?.type;
-  if (t === "private" || t === "trial") return "P";
-  if (t === "lesson") return "G";
-  return null;
-};
-
-/** { [tutorKey]: { p, g } } for the week (Sun–Sat) containing `focusDate`. To-dos and no-charge cancellations don't count. */
-function weekLessonCountsByTutor(events, focusDate) {
-  const map = {};
+/** Events in the week (Sun–Sat) containing `focusDate`. */
+function eventsInWeekOf(events, focusDate) {
   const weekStart = startOfWeekSunday(focusDate);
   const weekEnd = addDays(weekStart, 7);
-  events.forEach((event) => {
-    const kind = lessonKind(event);
-    if (!kind || !isCountedEvent(event)) return;
+  return events.filter((event) => {
     const d = new Date(event.start);
-    if (d < weekStart || d >= weekEnd) return;
-    const key = event.extendedProps?.tutorKey || "unknown";
-    const row = (map[key] ||= { p: 0, g: 0 });
-    if (kind === "P") row.p += 1;
-    else row.g += 1;
+    return d >= weekStart && d < weekEnd;
   });
-  return map;
 }
-
-const isCountedEvent = (e) =>
-  !e.extendedProps?.isTodo &&
-  !["cancelled_no_charge", "no_show_no_charge"].includes(e.extendedProps?.effectiveStatus);
 
 function isCancelledEventStatus(status) {
   return status === "cancelled_no_charge" || status === "cancelled_charged";
-}
-
-function layoutOverlappingEvents(events) {
-  const sorted = [...events].sort((a, b) => {
-    const startDiff = new Date(a.start) - new Date(b.start);
-    if (startDiff !== 0) return startDiff;
-    const endDiff = new Date(a.end) - new Date(b.end);
-    if (endDiff !== 0) return endDiff;
-    const aCancelled = isCancelledEventStatus(a.extendedProps?.effectiveStatus);
-    const bCancelled = isCancelledEventStatus(b.extendedProps?.effectiveStatus);
-    if (aCancelled !== bCancelled) return aCancelled ? 1 : -1;
-    return 0;
-  });
-  const active = [];
-  const laidOut = [];
-  let maxLanes = 1;
-
-  sorted.forEach((event) => {
-    const eventStart = new Date(event.start);
-    const eventEnd = new Date(event.end);
-    for (let i = active.length - 1; i >= 0; i--) {
-      if (new Date(active[i].end) <= eventStart) active.splice(i, 1);
-    }
-
-    const isCancelled = isCancelledEventStatus(
-      event.extendedProps?.effectiveStatus,
-    );
-    const sameSlotLiveEvent = isCancelled
-      ? active.find(
-          (e) =>
-            !isCancelledEventStatus(e.extendedProps?.effectiveStatus) &&
-            new Date(e.start).getTime() === eventStart.getTime() &&
-            new Date(e.end).getTime() === eventEnd.getTime(),
-        )
-      : null;
-
-    let lane;
-    if (sameSlotLiveEvent) {
-      lane = sameSlotLiveEvent.lane;
-    } else {
-      const used = new Set(active.map((e) => e.lane));
-      lane = 0;
-      while (used.has(lane)) lane += 1;
-    }
-
-    const withLane = {
-      ...event,
-      lane,
-      isPeekingBehind: Boolean(sameSlotLiveEvent),
-    };
-    active.push(withLane);
-    laidOut.push(withLane);
-    if (!sameSlotLiveEvent) {
-      maxLanes = Math.max(maxLanes, active.length, lane + 1);
-    }
-  });
-
-  return laidOut.map((event) => ({ ...event, totalLanes: maxLanes }));
 }
 
 function getEventStartMinsSinceMidnight(event) {
@@ -2238,7 +2163,7 @@ function TutorDayCalendar({
       const filtered = visibleDayTimedEvents.filter((event) =>
         eventBelongsToTutor(event, tutor.key),
       );
-      map[tutor.key] = layoutOverlappingEvents(filtered);
+      map[tutor.key] = layoutDayEvents(filtered);
     });
     return map;
   }, [visibleDayTimedEvents, effectiveTutors]);
@@ -2253,9 +2178,7 @@ function TutorDayCalendar({
     return map;
   }, [dayAllDayEvents, effectiveTutors]);
 
-  // Per-teacher "X P · Y G" for the week (privates / groups); to-dos are excluded.
-  const weekCountByTutor = useMemo(() => weekLessonCountsByTutor(allEvents, focusDate), [allEvents, focusDate]);
-
+  const weekEvents = useMemo(() => eventsInWeekOf(allEvents, focusDate), [allEvents, focusDate]);
 
   const isToday = isSameDate(focusDate, now);
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
@@ -2304,11 +2227,14 @@ function TutorDayCalendar({
           <div ref={headerScrollRef} className="flex-1 overflow-x-hidden">
             <div className="flex" style={{ minWidth: effectiveTutors.length * MIN_COL_WIDTH }}>
           {effectiveTutors.map((tutor, idx) => {
-            const todayCount =
-              dayTimedEvents.filter((e) => isCountedEvent(e) && eventBelongsToTutor(e, tutor.key))
-                .length +
-              (byTutorAllDay[tutor.key]?.filter(isCountedEvent).length ?? 0);
-            const weekCounts = weekCountByTutor[tutor.key] ?? { p: 0, g: 0 };
+            // "N today" is the teacher's one-on-one lessons (privates + intros); group
+            // classes are only in the week's "G".
+            const dayCounts = countLessons([
+              ...dayTimedEvents.filter((e) => eventBelongsToTutor(e, tutor.key)),
+              ...(byTutorAllDay[tutor.key] ?? []),
+            ]);
+            const todayCount = dayCounts.private + dayCounts.intro;
+            const weekCounts = countLessons(weekEvents.filter((e) => eventBelongsToTutor(e, tutor.key)));
             return (
               <div
                 key={tutor.key}
@@ -2351,10 +2277,12 @@ function TutorDayCalendar({
                     {tutor.name || tutor.label || "Unknown"}
                   </span>
                   <div className="mt-1 flex items-center gap-2 text-[11px] leading-none">
-                    <span className="font-medium text-brand">{todayCount} today</span>
+                    <span className="font-medium text-brand" title="This day: private lessons and intros">
+                      {todayCount} today
+                    </span>
                     <span className="h-3 w-px bg-border" aria-hidden="true" />
-                    <span className="text-muted-foreground" title="This week: private lessons · group classes">
-                      {weekCounts.p} P · {weekCounts.g} G
+                    <span className="text-muted-foreground" title="This week: private lessons · intros · group classes">
+                      {weekCounts.private} P{weekCounts.intro > 0 && ` · ${weekCounts.intro} I`} · {weekCounts.group} G
                     </span>
                   </div>
                 </div>
@@ -2451,7 +2379,7 @@ function TutorDayCalendar({
                 const ms = (v) => new Date(v).getTime();
                 const clash = (byTutorTimed[tutor.key] || []).some(
                   (o) =>
-                    !o.extendedProps?.isTodo &&
+                    !isCancelledEventStatus(o.extendedProps?.effectiveStatus) &&
                     ms(o.start) < ms(moved.end) &&
                     ms(o.end) > ms(moved.start),
                 );
@@ -2470,7 +2398,7 @@ function TutorDayCalendar({
                   onEventReassign?.(raw, tutor);
                   return;
                 }
-                setPendingMove({ raw, tutor, isGroup, warnings });
+                setPendingMove({ raw, tutor, isGroup, warnings, clash });
               }}
               onClick={(e) => {
                 if (e.target.closest("[data-event]")) return;
@@ -2524,13 +2452,15 @@ function TutorDayCalendar({
                   TIMED_EVENT_CARD_MIN_HEIGHT_PX,
                   (durationMins / customSlotMins) * slotRowHeightPx,
                 );
-                const stackOffset =
-                  (event.lane || 0) * (height + TIMED_EVENT_CARD_STACK_GAP_PX);
+                // Placed by lib/day-layout: always at its own time, indented when layered
+                // over an earlier booking, sharing the width when they start together.
+                const depth = event.depth || 0;
+                const indent = Math.min(depth, MAX_LAYER_INDENTS) * LAYER_INDENT_PX;
+                const lanes = event.totalLanes || 1;
                 const top =
                   gridPadTop +
                   ((displayStartMins - dayStartMins) / customSlotMins) *
-                    slotRowHeightPx +
-                  stackOffset;
+                    slotRowHeightPx;
 
                 const accentColor =
                   event.extendedProps?.color || "var(--studio-primary)";
@@ -2552,6 +2482,14 @@ function TutorDayCalendar({
                   ? { border: `1.5px dashed ${accentColor}`, backgroundColor: baseBg, backgroundImage: hatch }
                   : { borderLeft: `3px solid ${accentColor}`, backgroundColor: baseBg };
                 const peekOffset = event.isPeekingBehind ? 8 : 0;
+                // Later starts sit on top, cancelled ones included, or their name is covered.
+                // Only a cancelled booking replaced in the same slot goes to the back.
+                const baseZ = event.isPeekingBehind ? 5 : 10 + depth;
+                const seeThrough = !depth || event.isPeekingBehind;
+                // A see-through card on top of another would mix the two cards' text.
+                const restingShadow = depth
+                  ? "0 0 0 1px hsl(var(--card)), 0 1px 4px hsl(var(--foreground)/0.18)"
+                  : "0 1px 3px hsl(var(--foreground)/0.06)";
 
                 return (
                   <div
@@ -2576,30 +2514,30 @@ function TutorDayCalendar({
                       onEventClick?.(event.extendedProps?.raw);
                     }}
                     className={`absolute cursor-pointer transition-all duration-150 group/event ${BOOKING_CARD_SHELL_CLASS} ${
-                      isCancelledEvent ? "opacity-50" : ""
-                    } ${isCompletedEvent ? "opacity-80" : ""}`}
+                      isCancelledEvent && seeThrough ? "opacity-50" : ""
+                    } ${isCompletedEvent && !depth ? "opacity-80" : ""}`}
                     style={{
                       top: top + peekOffset,
                       height,
                       maxHeight: height,
                       minHeight: height,
-                      left: `${2 + peekOffset}px`,
-                      width: `calc(100% - ${4 + peekOffset}px)`,
+                      left: `calc(${indent + 2 + peekOffset}px + (100% - ${indent}px) * ${(event.lane || 0) / lanes})`,
+                      width: `calc((100% - ${indent}px) / ${lanes} - ${4 + peekOffset}px)`,
                       ...shapeStyle,
-                      boxShadow: "0 1px 3px hsl(var(--foreground)/0.06)",
-                      zIndex: isCancelledEvent ? 5 : 10,
+                      boxShadow: restingShadow,
+                      zIndex: baseZ,
                     }}
                     onMouseEnter={(e) => {
                       e.currentTarget.style.boxShadow = `0 4px 12px ${accentColor}40`;
-                      e.currentTarget.style.zIndex = "20";
+                      e.currentTarget.style.zIndex = "30";
                       e.currentTarget.style.backgroundColor = hoverBg;
                       e.currentTarget.style.transform = "scaleX(1.01)";
                       showEventTooltip(e, event.extendedProps || {});
                     }}
                     onMouseMove={(e) => positionTooltip(e)}
                     onMouseLeave={(e) => {
-                      e.currentTarget.style.boxShadow = "0 1px 3px hsl(var(--foreground)/0.06)";
-                      e.currentTarget.style.zIndex = isCancelledEvent ? "5" : "10";
+                      e.currentTarget.style.boxShadow = restingShadow;
+                      e.currentTarget.style.zIndex = String(baseZ);
                       e.currentTarget.style.backgroundColor = baseBg;
                       e.currentTarget.style.transform = "scaleX(1)";
                       hideEventTooltip();
@@ -2700,7 +2638,8 @@ function TutorDayCalendar({
         onConfirm={() => {
           const move = pendingMove;
           setPendingMove(null);
-          if (move) onEventReassign?.(move.raw, move.tutor);
+          // Confirming a clash warning books over it; the server asks otherwise.
+          if (move) onEventReassign?.(move.raw, move.tutor, move.clash);
         }}
       />
     </div>
@@ -2784,8 +2723,8 @@ function TutorWeekCalendar({
     setOverflowPopover(null);
   }, [focusDate, events]);
 
-  // Same rule as the day view's "N today" badge, so a day reads the same in both views:
-  // to-dos and no-charge cancellations aren't lessons.
+  // To-dos and cancelled lessons aren't counted, same as the day view. Group classes are
+  // included here because this badge counts every event on the day.
   const eventCountByDay = useMemo(() => {
     const map = {};
     weekDays.forEach((day) => {
@@ -3680,10 +3619,13 @@ function CalendarPageInner() {
   // Drag a lesson onto another teacher's column: change only its teacher.
   // The server moves teacherID and the one-item teacherIDs together.
   const handleEventReassign = useCallback(
-    async (raw, tutor) => {
+    async (raw, tutor, allowConflicts = false) => {
       const id = raw?._id;
       if (!id || !tutor?.key) return;
-      const res = await api.put(`/api/calendar/${id}`, { teacherID: tutor.key });
+      const res = await api.put(`/api/calendar/${id}`, {
+        teacherID: tutor.key,
+        ...(allowConflicts ? { allowConflicts: true } : {}),
+      });
       if (res.success) {
         toast.success(`Moved to ${tutor.name || "new teacher"}`);
       } else {
@@ -3795,12 +3737,11 @@ function CalendarPageInner() {
     return result;
   }, [events, statusFilter, selectedTeacherId]);
 
-  // Total private lessons for the focused week across the teachers on screen — the
-  // same figure as the sum of the "P" counts in the day-view column headers.
-  const weekPrivateTotal = useMemo(() => {
-    const counts = weekLessonCountsByTutor(filteredEvents, focusDate);
-    return Object.values(counts).reduce((t, c) => t + c.p, 0);
-  }, [filteredEvents, focusDate]);
+  // Total private lessons (intros not included) for the focused week across the teachers on screen.
+  const weekPrivateTotal = useMemo(
+    () => countLessons(eventsInWeekOf(filteredEvents, focusDate)).private,
+    [filteredEvents, focusDate],
+  );
 
   const snappedGridStartMins = slotAlignMins;
 

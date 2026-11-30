@@ -13,10 +13,11 @@ import GiftCertificateCard from "@/components/gift-certificates/GiftCertificateC
 import SellGiftCertificateSheet from "@/components/gift-certificates/SellGiftCertificateSheet";
 import api from "@/lib/api";
 import { hasPermission } from "@/lib/permissions";
-import { GIFT_PAYMENT_METHODS, GIFT_STATUS, giftItems, money } from "@/lib/gift-certificates";
+import PendingPayment from "@/components/gift-certificates/PendingPayment";
+import { GIFT_PAYMENT_METHODS, GIFT_STATUS, giftItems, isPaidGift, money, refundOptions } from "@/lib/gift-certificates";
 
 const PAGE_SIZE = 20;
-const TABS = [["", "All"], ["unclaimed", "Unclaimed"], ["applied", "Applied"], ["voided", "Voided"]];
+const TABS = [["", "All"], ["unclaimed", "Unclaimed"], ["applied", "Applied"], ["voided", "Voided"], ["pending_payment", "Awaiting payment"]];
 const date = (value) => new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 const methodLabel = (value) => GIFT_PAYMENT_METHODS.find((m) => m.value === value)?.label || value;
 const accountHref = (customer) => `/settings/users-roles/customers/${customer._id}`;
@@ -38,7 +39,7 @@ function CertificateDetail({ certificate, canWrite, canVoid, onClose, onApply, o
     setVoiding(false);
     setReason("");
     setError("");
-    setRefundMethod(certificate?.payment?.method || "cash");
+    setRefundMethod(certificate ? refundOptions(certificate)[0].value : "cash");
   }, [certificate?._id]);
 
   if (!certificate) return null;
@@ -60,7 +61,7 @@ function CertificateDetail({ certificate, canWrite, canVoid, onClose, onApply, o
         <div className="shrink-0 border-b border-border bg-muted/30 px-5 pb-3 pt-5">
           <p className="flex items-center gap-2 text-[14px] font-bold">{certificate.code} <StatusPill status={certificate.status} /></p>
           <p className="mt-1 text-[12px] text-muted-foreground">
-            Sold {date(certificate.createdAt)}{certificate.soldBy?.name ? ` by ${certificate.soldBy.name}` : ""}
+            {isPaidGift(certificate) || certificate.status === "voided" ? "Sold" : "Started"} {date(certificate.createdAt)}{certificate.soldBy?.name ? ` by ${certificate.soldBy.name}` : ""}
           </p>
         </div>
 
@@ -68,7 +69,7 @@ function CertificateDetail({ certificate, canWrite, canVoid, onClose, onApply, o
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[12px]">
             <dt className="text-muted-foreground">Purchaser</dt>
             <dd>{certificate.purchaser.name}{certificate.purchaser.email ? ` · ${certificate.purchaser.email}` : ""}</dd>
-            <dt className="text-muted-foreground">Paid</dt>
+            <dt className="text-muted-foreground">{certificate.payment.paidAt ? "Paid" : "Amount"}</dt>
             <dd>{money(certificate.amount)} by {methodLabel(certificate.payment.method).toLowerCase()}{certificate.payment.checkNumber ? ` #${certificate.payment.checkNumber}` : ""}</dd>
             {certificate.status === "applied" && (
               <>
@@ -92,17 +93,24 @@ function CertificateDetail({ certificate, canWrite, canVoid, onClose, onApply, o
               </>
             )}
           </dl>
-          <GiftCertificateCard certificate={certificate} />
+          {certificate.status === "pending_payment" && canWrite && <PendingPayment certificate={certificate} onChange={onChanged} />}
+          {certificate.status === "not_paid" && (
+            <p className="text-[12px] text-muted-foreground">The card was never charged, so this is not a gift certificate.</p>
+          )}
+          {(isPaidGift(certificate) || certificate.status === "voided") && <GiftCertificateCard certificate={certificate} />}
 
           {voiding && (
             <div className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3">
               <p className="text-[12px] font-semibold text-destructive">Void this certificate?</p>
-              <p className="text-[11px] text-destructive/90">It can no longer be used, and {money(certificate.amount)} is taken off your sales. Return the money to the purchaser yourself.</p>
+              <p className="text-[11px] text-destructive/90">It can no longer be used, and {money(certificate.amount)} is taken off your sales.{" "}
+                {refundMethod === certificate.payment.method && certificate.payment.stripePaymentIntentId
+                  ? "The card is refunded now."
+                  : "Return the money to the purchaser yourself."}</p>
               <input aria-label="Reason" className="h-9 w-full rounded-lg border border-border bg-background px-3 text-[12px]" placeholder="Reason (required)" value={reason} onChange={(e) => setReason(e.target.value)} />
               <label className="flex items-center gap-2 text-[12px]">
                 Refunded by
                 <select className="h-8 rounded-lg border border-border bg-background px-2 text-[12px]" value={refundMethod} onChange={(e) => setRefundMethod(e.target.value)}>
-                  {GIFT_PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                  {refundOptions(certificate).map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                 </select>
               </label>
               <div className="flex gap-2">
@@ -115,12 +123,12 @@ function CertificateDetail({ certificate, canWrite, canVoid, onClose, onApply, o
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-muted/20 px-5 py-3">
-          {certificate.status !== "voided" && (
+          {isPaidGift(certificate) && (
             <Button type="button" variant="outline" size="sm" onClick={() => window.open(`/gift-certificates/${certificate._id}/print`, "_blank", "noopener")}>
               <Printer className="h-3.5 w-3.5" /> Print
             </Button>
           )}
-          {canWrite && certificate.status !== "voided" && certificate.purchaser.email && (
+          {canWrite && isPaidGift(certificate) && certificate.purchaser.email && (
             <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => run("email", {}, "Certificate emailed")}>
               <Mail className="h-3.5 w-3.5" /> Email purchaser
             </Button>
@@ -181,10 +189,10 @@ export default function GiftCertificatesPage() {
     load();
   }, [load]);
 
-  const changed = (certificate) => {
+  const changed = useCallback((certificate) => {
     setOpen((current) => (current ? certificate : current));
     load();
-  };
+  }, [load]);
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (

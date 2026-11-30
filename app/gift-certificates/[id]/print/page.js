@@ -7,6 +7,7 @@ import GiftCertificateCard from "@/components/gift-certificates/GiftCertificateC
 import { Button } from "@/components/ui/button";
 import api from "@/lib/api";
 import { isAuthenticated } from "@/lib/auth";
+import { isPaidGift } from "@/lib/gift-certificates";
 
 /** Only the certificate, so the printed page carries nothing from the CRM around it. */
 export default function PrintGiftCertificatePage() {
@@ -22,7 +23,7 @@ export default function PrintGiftCertificatePage() {
     }
     api.get(`/api/gift-certificate/${id}`).then((res) => {
       if (!res.success) return setError(res.error || "Couldn't load the certificate.");
-      if (res.data.certificate.status === "voided") return setError("This certificate was voided and cannot be printed.");
+      if (!isPaidGift(res.data.certificate)) return setError("Only a paid certificate can be printed.");
       setCertificate(res.data.certificate);
     });
   }, [id, router]);

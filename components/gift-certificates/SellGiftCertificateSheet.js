@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, Gift, Loader2, Plus, Printer, Trash2 } from "lucide-react";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -10,7 +10,9 @@ import LocationSelector from "@/components/shared/LocationSelector";
 import PaymentMethodPicker from "@/components/payments/PaymentMethodPicker";
 import CheckNumberField from "@/components/payments/CheckNumberField";
 import api from "@/lib/api";
-import { GIFT_PAYMENT_METHODS, giftTotal, lineTotal, money, sellableServices } from "@/lib/gift-certificates";
+import { openCheckoutTab, navigateCheckoutTab, closeCheckoutTab } from "@/lib/clover";
+import { GIFT_PAYMENT_METHODS, giftTotal, isPaidGift, isStripeMethod, lineTotal, money, sellableServices } from "@/lib/gift-certificates";
+import PendingPayment from "./PendingPayment";
 import GiftCertificateCard from "./GiftCertificateCard";
 
 const field =
@@ -30,6 +32,7 @@ const emptyForm = () => ({
   delivery: "email",
   method: "card",
   checkNumber: "",
+  readerID: "",
 });
 const newRequestKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
@@ -43,6 +46,7 @@ export default function SellGiftCertificateSheet({ open, onClose, onSold }) {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [sold, setSold] = useState(null);
+  const [readers, setReaders] = useState(null);
   // One key per sale, so a double click or a retry cannot sell it twice.
   const requestKey = useRef(newRequestKey());
 
@@ -71,6 +75,38 @@ export default function SellGiftCertificateSheet({ open, onClose, onSold }) {
   }, [open]);
 
   // Nothing to pick until the studio is known: each studio has its own services and prices.
+  // The studio's Stripe card readers, for an in-person payment.
+  useEffect(() => {
+    if (!open || form.method !== "terminal" || !form.locationID) return undefined;
+    let stale = false;
+    setReaders(null);
+    api.get(`/api/payments/stripe/readers?locationID=${encodeURIComponent(form.locationID)}`).then((res) => {
+      if (stale) return;
+      const list = res.success && Array.isArray(res.data) ? res.data : [];
+      setReaders(list);
+      setForm((f) => ({ ...f, readerID: list.length === 1 ? list[0]._id : "" }));
+    });
+    return () => {
+      stale = true;
+    };
+  }, [open, form.method, form.locationID]);
+
+  // Where a card sale lands once Stripe has answered.
+  const paymentChanged = useCallback((certificate) => {
+    setSold((current) => ({ ...current, certificate }));
+    if (certificate.status === "unclaimed") {
+      toast.success("Payment received. Gift certificate created");
+      onSold?.(certificate);
+    }
+  }, [toast, onSold]);
+
+  const retryPayment = () => {
+    requestKey.current = newRequestKey();
+    setSold(null);
+    setError("");
+    setStep(2);
+  };
+
   const catalog = useMemo(
     () => (form.locationID ? sellableServices(services, form.locationID) : []),
     [services, form.locationID],
@@ -119,6 +155,9 @@ export default function SellGiftCertificateSheet({ open, onClose, onSold }) {
     if (form.delivery === "email" && !/^\S+@\S+\.\S+$/.test(form.purchaserEmail.trim())) {
       return setError("Enter the purchaser's email, or choose Print.");
     }
+    if (form.method === "terminal" && !form.readerID) return setError("Choose the card reader.");
+    // Opened inside the click, or the browser blocks it as a popup.
+    const checkoutTab = form.method === "card" ? openCheckoutTab() : null;
     setSaving(true);
     setError("");
     const res = await api.post("/api/gift-certificate", {
@@ -140,10 +179,11 @@ export default function SellGiftCertificateSheet({ open, onClose, onSold }) {
       recipientName: form.recipientName,
       message: form.message,
       delivery: form.delivery,
-      payment: { method: form.method, checkNumber: form.checkNumber },
+      payment: { method: form.method, checkNumber: form.checkNumber, readerID: form.readerID || undefined },
     });
     setSaving(false);
     if (!res.success) {
+      closeCheckoutTab(checkoutTab);
       // A price changed under us: reload so the total shown is the current one.
       if (res.status === 409) {
         loadServices();
@@ -151,9 +191,12 @@ export default function SellGiftCertificateSheet({ open, onClose, onSold }) {
       }
       return setError(res.error || "Couldn't create the gift certificate.");
     }
+    const url = res.data.certificate.payment?.checkoutUrl;
+    if (url) navigateCheckoutTab(checkoutTab, url);
+    else closeCheckoutTab(checkoutTab);
     setSold(res.data);
     setStep(3);
-    toast.success("Gift certificate created");
+    if (res.data.certificate.status === "unclaimed") toast.success("Gift certificate created");
     onSold?.(res.data.certificate);
   };
 
@@ -167,7 +210,7 @@ export default function SellGiftCertificateSheet({ open, onClose, onSold }) {
             <Gift className="h-4 w-4 text-brand" /> Gift certificate
           </p>
           <p className="mt-1 text-[12px] text-muted-foreground">
-            {step === 1 ? "Step 1 of 2 · What would you like to give?" : step === 2 ? "Step 2 of 2 · Purchaser and payment" : "Paid · waiting to be applied to an account"}
+            {step === 1 ? "Step 1 of 2 · What would you like to give?" : step === 2 ? "Step 2 of 2 · Purchaser and payment" : isPaidGift(certificate) ? "Paid · waiting to be applied to an account" : "Payment"}
           </p>
         </div>
 
@@ -267,8 +310,22 @@ export default function SellGiftCertificateSheet({ open, onClose, onSold }) {
               <span className={labelClass}>Paid by</span>
               <PaymentMethodPicker methods={GIFT_PAYMENT_METHODS} value={form.method} onChange={(method) => set({ method })} />
               <CheckNumberField method={form.method} checkNumber={form.checkNumber} onChange={(checkNumber) => set({ checkNumber })} className="mt-2" />
+              {form.method === "terminal" && (
+                readers === null ? (
+                  <p className="mt-2 text-[11px] text-muted-foreground">Loading card readers…</p>
+                ) : readers.length ? (
+                  <select aria-label="Card reader" className={`${field} mt-2`} value={form.readerID} onChange={(e) => set({ readerID: e.target.value })}>
+                    <option value="">Select a card reader…</option>
+                    {readers.map((r) => <option key={r._id} value={r._id}>{r.label || r.readerId}</option>)}
+                  </select>
+                ) : (
+                  <p className="mt-2 text-[11px] text-muted-foreground">No Stripe reader is paired for this studio. Pair one in Settings → Integrations.</p>
+                )
+              )}
               <p className="mt-1.5 text-[11px] text-muted-foreground">
-                This records the payment; it does not charge a card. Take card payments on your terminal first.
+                {isStripeMethod(form.method)
+                  ? "Charged through this studio's Stripe account."
+                  : "This records money you have already taken."}
               </p>
             </div>
             <p className="text-[11px] text-muted-foreground">No student account is needed, and the recipient is not notified.</p>
@@ -277,6 +334,14 @@ export default function SellGiftCertificateSheet({ open, onClose, onSold }) {
 
         {step === 3 && certificate && (
           <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
+            {certificate.status === "pending_payment" && <PendingPayment certificate={certificate} onChange={paymentChanged} />}
+            {certificate.status === "not_paid" && (
+              <div className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-center">
+                <p className="text-[13px] font-semibold text-destructive">The card was not charged</p>
+                <p className="text-[12px] text-muted-foreground">No gift certificate was created.</p>
+                <Button type="button" size="sm" variant="outline" onClick={retryPayment}>Try the payment again</Button>
+              </div>
+            )}
             {sold.email && !sold.email.sent && (
               <p className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 p-3 text-[12px] text-warning">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -284,7 +349,13 @@ export default function SellGiftCertificateSheet({ open, onClose, onSold }) {
               </p>
             )}
             {sold.email?.sent && <p className="text-[12px] text-success">Certificate and receipt emailed to {certificate.purchaser.email}.</p>}
-            <GiftCertificateCard certificate={certificate} />
+            {isPaidGift(certificate) && certificate.delivery === "email" && certificate.emailedAt && !sold.email && (
+              <p className="text-[12px] text-success">Certificate and receipt emailed to {certificate.purchaser.email}.</p>
+            )}
+            {isPaidGift(certificate) && certificate.emailError && !sold.email && (
+              <p className="text-[12px] text-warning">The email was not sent: {certificate.emailError}</p>
+            )}
+            {isPaidGift(certificate) && <GiftCertificateCard certificate={certificate} />}
           </div>
         )}
 
@@ -310,15 +381,17 @@ export default function SellGiftCertificateSheet({ open, onClose, onSold }) {
                 </Button>
                 <Button type="submit" form="gift-details" disabled={saving} className="flex-1 bg-brand text-brand-foreground hover:bg-brand-dark">
                   {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Record payment &amp; create certificate
+                  {isStripeMethod(form.method) ? `Charge ${money(total)}` : "Record payment & create certificate"}
                 </Button>
               </>
             )}
             {step === 3 && certificate && (
               <>
-                <Button type="button" variant="outline" onClick={() => window.open(`/gift-certificates/${certificate._id}/print`, "_blank", "noopener")}>
-                  <Printer className="h-4 w-4" /> Print
-                </Button>
+                {isPaidGift(certificate) && (
+                  <Button type="button" variant="outline" onClick={() => window.open(`/gift-certificates/${certificate._id}/print`, "_blank", "noopener")}>
+                    <Printer className="h-4 w-4" /> Print
+                  </Button>
+                )}
                 <Link href="/gift-certificates" onClick={onClose} className="grid flex-1 place-items-center rounded-lg border border-border text-[12px] font-semibold hover:bg-muted/40">
                   All gift certificates
                 </Link>

@@ -22,6 +22,7 @@ import CheckNumberField from "@/components/payments/CheckNumberField";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import LocationSelector from "@/components/shared/LocationSelector";
 import MiniStudentPanel from "./MiniStudentPanel";
+import ConflictPrompt from "./ConflictPrompt";
 import { roundSessions } from "@/lib/utils";
 import { resolveEventPayment, isNoChargeOutcome } from "@/lib/event-payment";
 import { describeBooking } from "@/lib/booking-info";
@@ -1538,6 +1539,11 @@ export default function EventDetailPanel({
   // Rebooking a cancelled lesson the student can no longer fund hits the same
   // 409 as the original booking, so it gets the same confirm-and-retry.
   const [rebookPrompt, setRebookPrompt] = useState(null);
+  // The edit would put the teacher on top of another booking: show it and ask.
+  const [conflictPrompt, setConflictPrompt] = useState(null);
+  useEffect(() => {
+    setConflictPrompt(null);
+  }, [isEditing, event?._id]);
   // Which package/membership funds this lesson, and what else could. Loaded
   // when the edit form opens; null while in flight.
   const [fundingOptions, setFundingOptions] = useState(null);
@@ -1749,6 +1755,7 @@ export default function EventDetailPanel({
 
   const handleUpdate = async () => {
     setError(null);
+    setConflictPrompt(null);
     setIsSaving(true);
     // Same studio-timezone rule as creating an event: interpret the typed
     // time as wall-clock time at the studio's location, not the browser's.
@@ -1800,10 +1807,20 @@ export default function EventDetailPanel({
       return;
     }
 
-    const result = await api.put(url, payload);
+    finishUpdate(await api.put(url, payload), url, payload);
+  };
+
+  const finishUpdate = (result, url, payload) => {
     if (result.success) {
       setIsEditing(false);
       onUpdated?.();
+    } else if (result.errorData?.needsConflictConfirm) {
+      setConflictPrompt({
+        ...result.errorData,
+        tz: result.errorData.timezone || studioTz,
+        url,
+        payload: { ...payload, allowConflicts: true },
+      });
     } else if (result.errorData?.needsAllocationOverride) {
       setOverridePrompt({
         retry: (reason) =>
@@ -1822,6 +1839,15 @@ export default function EventDetailPanel({
       setError(result.error || "Failed to update event.");
     }
     setIsSaving(false);
+  };
+
+  // Save over the clash on purpose. The retry can still hit the other prompts.
+  const confirmConflict = async () => {
+    const prompt = conflictPrompt;
+    if (!prompt) return;
+    setConflictPrompt(null);
+    setIsSaving(true);
+    finishUpdate(await api.put(prompt.url, prompt.payload), prompt.url, prompt.payload);
   };
 
   const confirmRebookUnallocated = async () => {
@@ -2340,6 +2366,14 @@ export default function EventDetailPanel({
           <div className="border-t border-border p-4 sm:p-5 space-y-2 shrink-0">
             {isEditing ? (
               <div className="space-y-2">
+                {conflictPrompt && (
+                  <ConflictPrompt
+                    prompt={conflictPrompt}
+                    busy={isSaving}
+                    onBookAnyway={confirmConflict}
+                    onDismiss={() => setConflictPrompt(null)}
+                  />
+                )}
                 {scheduleLink}
                 {seriesScope && (
                   <div className="flex rounded-lg border border-border overflow-hidden text-[11px] font-medium">

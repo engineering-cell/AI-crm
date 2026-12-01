@@ -22,8 +22,9 @@ import {
  * channel IS the confirmation.
  *
  * `target` names what is being paid, and the server resolves the amount from it — the
- * balance may move between now and the moment the customer taps the link, so the client
- * never sends a price.
+ * balance may move between now and the moment the customer taps the link. A package or
+ * membership target may carry `amount` to ask for part of the balance; the server never
+ * charges more than is still owed.
  */
 
 const CHANNELS = [

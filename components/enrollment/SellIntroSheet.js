@@ -7,6 +7,9 @@ import { Sheet, SheetContent } from '@/components/ui/sheet'
 import SearchableSelect from '@/components/ui/searchable-select'
 import PaymentMethodPicker from '@/components/payments/PaymentMethodPicker'
 import TerminalDeviceField, { terminalTipPayload } from '@/components/payments/TerminalDeviceField'
+import SavedCardField from '@/components/payments/SavedCardField'
+import CheckNumberField from '@/components/payments/CheckNumberField'
+import { useCardProcessor } from '@/app/settings/payments/useCardProcessor'
 import LessonSlotPicker, { slotWallTimesToUtcRange } from '@/components/calendar/LessonSlotPicker'
 import { Button } from '@/components/ui/button'
 import { nameWithMembers } from '@/lib/utils'
@@ -14,6 +17,7 @@ import { useToast } from '@/components/ui/toast'
 import { useStudioTimezone } from '@/lib/hooks/useStudioTimezone'
 import { resolveLessonMinutes, resolveStudioDayHours, locationSlotSettings } from '@/lib/studioSlotHours'
 import api from '@/lib/api'
+import { fetchWalletBalance } from '@/lib/wallet'
 
 const SHEET_WIDTH = '560px'
 
@@ -22,6 +26,11 @@ const INTRO_PAYMENT_METHODS = [
   { value: 'cash', label: 'Cash' },
   { value: 'card', label: 'Card' },
   { value: 'terminal', label: 'Terminal' },
+  { value: 'saved_card', label: 'Saved card' },
+  // Paid in full from the customer's wallet (e.g. credit left after a cancelled intro).
+  { value: 'wallet', label: 'Wallet' },
+  { value: 'ach', label: 'ACH' },
+  { value: 'cheque', label: 'Cheque' },
 ]
 
 const LINK_CHANNELS = [
@@ -88,6 +97,10 @@ export default function SellIntroSheet({ open, onClose, onSuccess }) {
   const [method, setMethod] = useState('link')
   const [channel, setChannel] = useState('sms')
   const [deviceID, setDeviceID] = useState('')
+  const [savedCardID, setSavedCardID] = useState('')
+  const [checkNumber, setCheckNumber] = useState('')
+  // null = not loaded (or no customer yet, so no wallet).
+  const [walletBalance, setWalletBalance] = useState(null)
   const [includeSlot, setIncludeSlot] = useState(false)
   const [teacherOptions, setTeacherOptions] = useState([])
   const [teacherID, setTeacherID] = useState('')
@@ -397,6 +410,43 @@ export default function SellIntroSheet({ open, onClose, onSuccess }) {
     if (dayHours.closed) setSelectedSlot(null)
   }, [dayHours.closed, slotDate])
 
+  const walletCustomerID = selectedContact?.customerID || null
+  useEffect(() => {
+    if (method !== 'wallet' || !walletCustomerID) {
+      setWalletBalance(null)
+      return
+    }
+    let live = true
+    fetchWalletBalance(walletCustomerID).then((b) => live && setWalletBalance(Number(b) || 0))
+    return () => {
+      live = false
+    }
+  }, [method, walletCustomerID])
+
+  const salePrice =
+    saleKind === 'group' ? Number(selectedGroupClass?.price) || 0 : Number(selectedIntro?.price) || 0
+  const walletProblem =
+    method !== 'wallet'
+      ? null
+      : !walletCustomerID
+        ? 'This lead has no wallet yet. Pick another payment method.'
+        : walletBalance != null && walletBalance < salePrice
+          ? `The wallet has $${walletBalance.toFixed(2)}, short of the $${salePrice.toFixed(2)} price.`
+          : null
+
+  const { provider } = useCardProcessor(locationID)
+  const methodProblem =
+    walletProblem ||
+    (method === 'saved_card' && !walletCustomerID
+      ? 'This lead has no saved card yet. Pick another payment method.'
+      : method === 'saved_card' && provider !== 'stripe'
+        ? 'Saved cards need Stripe.'
+        : method === 'saved_card' && !savedCardID
+          ? 'Choose which saved card to charge.'
+          : method === 'ach' && provider !== 'stripe'
+            ? 'ACH needs Stripe. Connect it in Settings → Integrations.'
+            : null)
+
   function handleClose() {
     setError('')
     setResult(null)
@@ -436,6 +486,10 @@ export default function SellIntroSheet({ open, onClose, onSuccess }) {
       setError('Select a terminal to charge.')
       return
     }
+    if (methodProblem) {
+      setError(methodProblem)
+      return
+    }
 
     setError('')
     setSubmitting(true)
@@ -448,6 +502,8 @@ export default function SellIntroSheet({ open, onClose, onSuccess }) {
       ...(selectedContact.customerID ? { customerID: selectedContact.customerID } : {}),
       ...(method === 'link' ? { channel } : {}),
       ...(method === 'terminal' ? { billing: { deviceID, ...terminalTipPayload() } } : {}),
+      ...(method === 'saved_card' ? { billing: { cardToken: savedCardID } } : {}),
+      ...(method === 'cheque' && checkNumber.trim() ? { billing: { checkNumber: checkNumber.trim() } } : {}),
     }
 
     try {
@@ -469,6 +525,10 @@ export default function SellIntroSheet({ open, onClose, onSuccess }) {
 
       if (method === 'link') toast.success('Group class payment link sent.')
       else if (method === 'cash') toast.success('Group class sold — cash collected.')
+      else if (method === 'wallet') toast.success('Group class sold — paid from wallet.')
+      else if (method === 'cheque') toast.success('Group class sold — cheque collected.')
+      else if (method === 'ach') toast.success('Checkout opened — complete payment on the bank page.')
+      else if (method === 'saved_card') toast.success('Card charged — confirming with Stripe.')
       else if (method === 'card') toast.success('Checkout opened — complete payment on the card page.')
       else if (data.pending) toast.success('Charge sent to the reader — waiting for the card.')
       else toast.success('Group class sold — terminal payment collected.')
@@ -512,6 +572,10 @@ export default function SellIntroSheet({ open, onClose, onSuccess }) {
     }
     if (!freeIntro && method === 'terminal' && !deviceID) {
       setError('Select a terminal to charge.')
+      return
+    }
+    if (!freeIntro && methodProblem) {
+      setError(methodProblem)
       return
     }
 
@@ -560,6 +624,10 @@ export default function SellIntroSheet({ open, onClose, onSuccess }) {
       ...(!freeIntro && method === 'terminal'
         ? { billing: { deviceID, ...terminalTipPayload() } }
         : {}),
+      ...(!freeIntro && method === 'saved_card' ? { billing: { cardToken: savedCardID } } : {}),
+      ...(!freeIntro && method === 'cheque' && checkNumber.trim()
+        ? { billing: { checkNumber: checkNumber.trim() } }
+        : {}),
       ...(slotPayload ? { slot: slotPayload } : {}),
     }
 
@@ -599,6 +667,10 @@ export default function SellIntroSheet({ open, onClose, onSuccess }) {
       if (freeIntro) toast.success('Complimentary intro booked.')
       else if (method === 'link') toast.success('Payment link sent.')
       else if (method === 'cash') toast.success('Trial sold — cash collected.')
+      else if (method === 'wallet') toast.success('Trial sold — paid from wallet.')
+      else if (method === 'cheque') toast.success('Trial sold — cheque collected.')
+      else if (method === 'ach') toast.success('Checkout opened — complete payment on the bank page.')
+      else if (method === 'saved_card') toast.success('Card charged — confirming with Stripe.')
       else if (method === 'card') toast.success('Checkout opened — complete payment on the card page.')
       else if (data.pending) toast.success('Charge sent to the reader — waiting for the card.')
       else toast.success('Trial sold — terminal payment collected.')
@@ -937,6 +1009,7 @@ export default function SellIntroSheet({ open, onClose, onSuccess }) {
                       onChange={(v) => {
                         setMethod(v)
                         setDeviceID('')
+                        setSavedCardID('')
                       }}
                     />
 
@@ -972,6 +1045,35 @@ export default function SellIntroSheet({ open, onClose, onSuccess }) {
                         deviceID={deviceID}
                         onDeviceChange={setDeviceID}
                       />
+                    )}
+
+                    <SavedCardField
+                      method={method}
+                      locationID={locationID}
+                      customerID={walletCustomerID}
+                      cardToken={savedCardID}
+                      onCardChange={setSavedCardID}
+                    />
+                    <CheckNumberField method={method} checkNumber={checkNumber} onChange={setCheckNumber} />
+                    {['saved_card', 'ach'].includes(method) && methodProblem && (
+                      <p className="text-[11px] text-destructive">{methodProblem}</p>
+                    )}
+                    {method === 'ach' && !methodProblem && (
+                      <p className="text-[11px] text-muted-foreground">
+                        Opens a bank-transfer checkout page. The sale completes once the bank payment
+                        clears.
+                      </p>
+                    )}
+
+                    {method === 'wallet' && (
+                      <p
+                        className={`text-[11px] ${walletProblem ? 'text-destructive' : 'text-muted-foreground'}`}
+                      >
+                        {walletProblem ||
+                          (walletBalance == null
+                            ? 'Checking the wallet balance…'
+                            : `Wallet balance $${walletBalance.toFixed(2)}. The full price is taken from it.`)}
+                      </p>
                     )}
 
                     {method === 'card' && (
@@ -1048,7 +1150,12 @@ export default function SellIntroSheet({ open, onClose, onSuccess }) {
             <Button type="button" variant="outline" size="sm" onClick={handleClose} disabled={submitting}>
               Cancel
             </Button>
-            <Button type="button" size="sm" onClick={handleSubmit} disabled={submitting}>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleSubmit}
+              disabled={submitting || (!isFreeIntro && Boolean(methodProblem))}
+            >
               {submitting ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
@@ -1060,6 +1167,14 @@ export default function SellIntroSheet({ open, onClose, onSuccess }) {
                 'Send payment link'
               ) : method === 'cash' ? (
                 'Collect cash'
+              ) : method === 'wallet' ? (
+                'Pay from wallet'
+              ) : method === 'cheque' ? (
+                'Record cheque'
+              ) : method === 'ach' ? (
+                'Open bank checkout'
+              ) : method === 'saved_card' ? (
+                'Charge saved card'
               ) : method === 'card' ? (
                 'Open card checkout'
               ) : (

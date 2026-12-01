@@ -12,7 +12,7 @@ import {
 import api from '@/lib/api'
 import { cn, formatDateTime, getInitials } from '@/lib/utils'
 import { getStudioTimezone } from '@/lib/studioTimezone'
-import { studioWallTimeToUtcISO, utcToStudioWallTime } from '@/lib/studio-time'
+import { callbackInputValue, formatDayKey } from '@/lib/location-time'
 import { useToast } from '@/components/ui/toast'
 import {
   useLeadStages,
@@ -45,13 +45,6 @@ function formatWhen(value) {
   }
 }
 
-function wallTimeInputValue(iso) {
-  if (!iso) return ''
-  const wall = utcToStudioWallTime(iso, getStudioTimezone())
-  if (!wall.date || !wall.time) return ''
-  return `${wall.date}T${wall.time}`
-}
-
 /**
  * Right-hand lead profile. Used on a resolved call and on a callback row.
  * Stage, notes, and callback — the full inbox stays in the callbacks dialog.
@@ -74,7 +67,7 @@ export default function ResolvedLeadSidebar({
   const [leadStage, setLeadStage] = useState('')
   const [savingStage, setSavingStage] = useState(null)
   const [savingCallback, setSavingCallback] = useState(null)
-  const [scheduledLocal, setScheduledLocal] = useState('')
+  const [callbackDay, setCallbackDay] = useState('')
   const [noteText, setNoteText] = useState('')
   const [savingNote, setSavingNote] = useState(false)
   const [deletingNoteId, setDeletingNoteId] = useState(null)
@@ -103,7 +96,7 @@ export default function ResolvedLeadSidebar({
       setPendingCallback(nextCb)
       setLeadStage(nextLead?.stage || '')
       setNoteText('')
-      setScheduledLocal(wallTimeInputValue(nextCb?.scheduledTime))
+      setCallbackDay(callbackInputValue(nextLead))
     } catch (err) {
       if (gen !== loadGen.current) return
       setLoadError(err?.message || 'Could not load this contact.')
@@ -195,23 +188,23 @@ export default function ResolvedLeadSidebar({
       })
       return
     }
+    if (!callbackDay) {
+      toast.error({ title: 'No date', message: 'Pick a callback date first.' })
+      return
+    }
     setSavingCallback('arrange')
     try {
-      const body = {}
-      if (scheduledLocal) {
-        const [dateStr, timeStr] = scheduledLocal.split('T')
-        const iso = studioWallTimeToUtcISO(dateStr, timeStr, getStudioTimezone())
-        if (!iso) throw new Error('Pick a valid callback time.')
-        body.scheduledTime = iso
-      }
-      const r = await api.post(`${apiBase}/${encodeURIComponent(recordId)}/callback`, body)
-      if (!r.success) throw new Error(r.error || 'Could not arrange callback.')
+      const r = await api.post(`${apiBase}/${encodeURIComponent(recordId)}/callback`, {
+        callbackDate: callbackDay,
+      })
+      if (!r.success) throw new Error(r.error || 'Could not save the callback date.')
+      const savedDay = r.data?.callbackDayKey || callbackDay
       setPendingCallback(r.data)
+      setLead((prev) => (prev ? { ...prev, callbackDate: r.data?.callbackDate, callbackDayKey: savedDay } : prev))
+      setCallbackDay(savedDay)
       toast.success({
-        title: 'Callback arranged',
-        message: r.data?.scheduledTime
-          ? `Scheduled for ${formatWhen(r.data.scheduledTime)}.`
-          : 'A pending callback was added for this lead.',
+        title: 'Callback date saved',
+        message: `${formatDayKey(savedDay)}. It now shows in the Callback Report.`,
       })
     } catch (err) {
       toast.error({ title: 'Callback failed', message: err.message })
@@ -233,7 +226,6 @@ export default function ResolvedLeadSidebar({
         setPendingCallback(r.data || { ...pendingCallback, status: 'pending' })
       } else {
         setPendingCallback(null)
-        setScheduledLocal('')
       }
       toast.success({
         title: status === 'resolved' ? 'Callback resolved' : status === 'cancelled' ? 'Callback cancelled' : 'Callback updated',
@@ -257,7 +249,24 @@ export default function ResolvedLeadSidebar({
   const phone = lead?.phoneNumber || fallbackPhone || ''
   const email = lead?.email || ''
   const hasLead = Boolean(lead?.id || lead?._id)
+  const savedCallbackDay = callbackInputValue(lead)
   const stageColor = getLeadStageColor(leadStage, stageOptions)
+
+  const callbackDateField = (
+    <div className="space-y-1.5">
+      <label htmlFor="callback-date" className="text-[11px] font-medium text-muted-foreground">
+        Callback date
+      </label>
+      <input
+        id="callback-date"
+        type="date"
+        value={callbackDay}
+        onChange={(e) => setCallbackDay(e.target.value)}
+        disabled={!canManage || !hasLead || Boolean(savingCallback)}
+        className="h-9 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-[var(--studio-primary)]/30 disabled:opacity-50"
+      />
+    </div>
+  )
 
   return (
     <Sheet open={open} onClose={onClose} side="right" width="420px">
@@ -443,12 +452,29 @@ export default function ResolvedLeadSidebar({
                       <div className="min-w-0">
                         <p className="font-medium">Pending callback</p>
                         <p className="text-xs text-muted-foreground mt-0.5">
-                          {pendingCallback.scheduledTime
-                            ? `Scheduled ${formatWhen(pendingCallback.scheduledTime)}`
-                            : 'No time set yet'}
+                          {savedCallbackDay
+                            ? `Callback date ${formatDayKey(savedCallbackDay)}`
+                            : 'No callback date yet'}
                         </p>
+                        {pendingCallback.scheduledTime && (
+                          <p className="text-xs text-muted-foreground">
+                            Requested time {formatWhen(pendingCallback.scheduledTime)}
+                          </p>
+                        )}
                       </div>
                     </div>
+                    {callbackDateField}
+                    <button
+                      type="button"
+                      disabled={!canManage || !hasLead || !callbackDay || callbackDay === savedCallbackDay || Boolean(savingCallback)}
+                      onClick={handleArrangeCallback}
+                      className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-[var(--studio-primary)] px-3 text-sm font-semibold text-white hover:brightness-95 disabled:opacity-50"
+                    >
+                      {savingCallback === 'arrange' ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : null}
+                      Save callback date
+                    </button>
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
@@ -479,23 +505,12 @@ export default function ResolvedLeadSidebar({
                 ) : (
                   <div className="space-y-3 rounded-xl border border-border bg-background p-3">
                     <p className="text-xs text-muted-foreground">
-                      Arrange a follow-up for this lead. They will appear under Callbacks.
+                      Pick the day to call this lead back. They will appear under Callbacks and in the Callback Report.
                     </p>
-                    <div className="space-y-1.5">
-                      <label className="text-[11px] font-medium text-muted-foreground">
-                        Preferred time
-                      </label>
-                      <input
-                        type="datetime-local"
-                        value={scheduledLocal}
-                        onChange={(e) => setScheduledLocal(e.target.value)}
-                        disabled={!canManage || !hasLead || Boolean(savingCallback)}
-                        className="h-9 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-[var(--studio-primary)]/30 disabled:opacity-50"
-                      />
-                    </div>
+                    {callbackDateField}
                     <button
                       type="button"
-                      disabled={!canManage || !hasLead || Boolean(savingCallback)}
+                      disabled={!canManage || !hasLead || !callbackDay || Boolean(savingCallback)}
                       onClick={handleArrangeCallback}
                       className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-[var(--studio-primary)] px-3 text-sm font-semibold text-white hover:brightness-95 disabled:opacity-50"
                     >

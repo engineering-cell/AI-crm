@@ -614,6 +614,9 @@ export function CreateEventPurchaseDialog({ open, onClose, onCreated, initialCus
   const [products, setProducts] = useState([])
   const [eventTypes, setEventTypes] = useState([])
   const [templates, setTemplates] = useState([])
+  // Set when a catalog list couldn't load (e.g. the role can't read it). An empty list
+  // alone looks like the studio has no event types or templates at all.
+  const [catalogError, setCatalogError] = useState('')
   const [teachers, setTeachers] = useState([])
 
   const [customerQuery, setCustomerQuery] = useState('')
@@ -671,6 +674,7 @@ export function CreateEventPurchaseDialog({ open, onClose, onCreated, initialCus
     setPlanCount('3'); setPlanFreq('monthly'); setPlanStart(todayISO())
     setFlexInitialAmount('0'); setFlexInitialDate(todayISO()); setFlexFuturePayments([{ _key: 'fp-0', dueDate: '', amount: '' }])
     setCustomers([])
+    setCatalogError('')
     Promise.all([
       api.get('/api/product?limit=200&isActive=true'),
       api.get('/api/event-type?limit=200&isActive=true'),
@@ -681,6 +685,10 @@ export function CreateEventPurchaseDialog({ open, onClose, onCreated, initialCus
       if (p.success) setProducts(Array.isArray(p.data) ? p.data : [])
       if (e.success) setEventTypes(Array.isArray(e.data) ? e.data : [])
       if (t.success) setTemplates(Array.isArray(t.data) ? t.data : [])
+      const failed = [[e, 'event types'], [t, 'saved templates'], [p, 'products']].filter(([r]) => !r.success)
+      if (failed.length) {
+        setCatalogError(`Couldn't load ${failed.map(([, label]) => label).join(', ')}: ${failed[0][0].error || 'unknown error'}`)
+      }
       if (c.success) setCustomers(Array.isArray(c.data) ? c.data : [])
       if (tch.success) setTeachers(Array.isArray(tch.data) ? tch.data : [])
     })
@@ -940,6 +948,12 @@ export function CreateEventPurchaseDialog({ open, onClose, onCreated, initialCus
                   </>
                 )}
               </div>
+
+              {catalogError && (
+                <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-[12px] text-destructive">
+                  {catalogError}
+                </p>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-[1fr_1.6fr] gap-4">
                 <div className="flex flex-col gap-1.5">

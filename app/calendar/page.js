@@ -21,6 +21,7 @@ import { cn, formatDate, roundSessions } from "@/lib/utils";
 import { toStudioLocalDate, formatStudioDate, formatStudioTime, studioNow } from "@/lib/studioLocalDate";
 import { describeBooking, escapeHtml } from "@/lib/booking-info";
 import { deriveEffectiveStatus } from "@/lib/eventStatus";
+import { countLessons, isCountedEvent } from "@/lib/lesson-counts";
 import { buildPackageSessionOrder, resolveEventPayment } from "@/lib/event-payment";
 import { getCurrentUserId, getEffectiveBranch } from "@/lib/auth";
 import { isOwnScope } from "@/lib/permissions";
@@ -100,6 +101,8 @@ const TIMED_EVENT_CARD_DISPLAY_HEIGHT_PX = 60;
 const TIMED_EVENT_CARD_MIN_HEIGHT_PX = 28;
 /** Vertical gap when stacking overlapping bookings (day view + FullCalendar week). */
 const TIMED_EVENT_CARD_STACK_GAP_PX = 2;
+/** Timed to-dos: above the all-day to-do backdrop (1), below every lesson card (5 and up). */
+const TODO_CARD_Z_INDEX = 2;
 /** Week view: cards shown before "+N more" for same instructor + same time range. */
 const WEEK_SAME_SLOT_MAX_VISIBLE = 1;
 const BOOKING_CARD_SHELL_CLASS =
@@ -1635,37 +1638,15 @@ function formatTime(dateInput) {
   });
 }
 
-// Header "N today · N/wk" badge: a lesson that fell through with no charge is
-// gone; a charged cancel / charged no-show still counts (it was paid for).
-/** "P" (private / intro) vs "G" (group class) for the per-teacher counts in the day header. */
-const lessonKind = (e) => {
-  const t = e?.extendedProps?.raw?.type;
-  if (t === "private" || t === "trial") return "P";
-  if (t === "lesson") return "G";
-  return null;
-};
-
-/** { [tutorKey]: { p, g } } for the week (Sun–Sat) containing `focusDate`. To-dos and no-charge cancellations don't count. */
-function weekLessonCountsByTutor(events, focusDate) {
-  const map = {};
+/** Events in the week (Sun–Sat) containing `focusDate`. */
+function eventsInWeekOf(events, focusDate) {
   const weekStart = startOfWeekSunday(focusDate);
   const weekEnd = addDays(weekStart, 7);
-  events.forEach((event) => {
-    const kind = lessonKind(event);
-    if (!kind || !isCountedEvent(event)) return;
+  return events.filter((event) => {
     const d = new Date(event.start);
-    if (d < weekStart || d >= weekEnd) return;
-    const key = event.extendedProps?.tutorKey || "unknown";
-    const row = (map[key] ||= { p: 0, g: 0 });
-    if (kind === "P") row.p += 1;
-    else row.g += 1;
+    return d >= weekStart && d < weekEnd;
   });
-  return map;
 }
-
-const isCountedEvent = (e) =>
-  !e.extendedProps?.isTodo &&
-  !["cancelled_no_charge", "no_show_no_charge"].includes(e.extendedProps?.effectiveStatus);
 
 function isCancelledEventStatus(status) {
   return status === "cancelled_no_charge" || status === "cancelled_charged";
@@ -1729,6 +1710,18 @@ function layoutOverlappingEvents(events) {
   return laidOut.map((event) => ({ ...event, totalLanes: maxLanes }));
 }
 
+/**
+ * Day column: lessons and to-dos are stacked separately, so a to-do never takes a lesson's
+ * place or pushes it down. To-dos also sit beneath lessons (TODO_CARD_Z_INDEX).
+ */
+function layoutDayColumn(events) {
+  const isTodo = (e) => Boolean(e.extendedProps?.isTodo);
+  return [
+    ...layoutOverlappingEvents(events.filter(isTodo)),
+    ...layoutOverlappingEvents(events.filter((e) => !isTodo(e))),
+  ];
+}
+
 function getEventStartMinsSinceMidnight(event) {
   const s = new Date(event.start);
   return s.getHours() * 60 + s.getMinutes();
@@ -1753,8 +1746,10 @@ function computeGridTopForStartMins(
 /**
  * Order inside one week-view slot: a real lesson must never hide behind a cancelled one.
  * Live lessons first, then charged cancels / charged no-shows, then no-charge ones.
+ * To-dos come last, so one is never the visible card over a lesson.
  */
 function weekSlotRank(event) {
+  if (event.extendedProps?.isTodo) return 3;
   const status = event.extendedProps?.effectiveStatus;
   if (status === "cancelled_no_charge" || status === "no_show_no_charge") return 2;
   if (status === "cancelled_charged" || status === "no_show_charged") return 1;
@@ -1856,6 +1851,8 @@ function TimedCalendarEventCard({
     effectiveStatus === "cancelled_no_charge" ||
     effectiveStatus === "cancelled_charged";
   const isCompletedEvent = effectiveStatus === "completed";
+  const isTodo = Boolean(event.extendedProps?.isTodo);
+  const restingZIndex = isTodo ? TODO_CARD_Z_INDEX : 10;
   // Sized to the event's own duration — same px-per-minute rate as the time
   // grid — instead of one fixed height for every card regardless of length.
   const durationMins = getEventDurationMins(event) || customSlotMins;
@@ -1886,11 +1883,11 @@ function TimedCalendarEventCard({
         borderLeft: `3px solid ${accentColor}`,
         backgroundColor: `color-mix(in srgb, ${accentColor} 28%, hsl(var(--card)))`,
         boxShadow: "0 1px 3px hsl(var(--foreground)/0.06)",
-        zIndex: 10,
+        zIndex: restingZIndex,
       }}
       onMouseEnter={(e) => {
         e.currentTarget.style.boxShadow = `0 4px 12px ${accentColor}40`;
-        e.currentTarget.style.zIndex = "20";
+        if (!isTodo) e.currentTarget.style.zIndex = "20";
         e.currentTarget.style.backgroundColor = `color-mix(in srgb, ${accentColor} 38%, hsl(var(--card)))`;
         e.currentTarget.style.transform = "scaleX(1.01)";
         showEventTooltip(e, event.extendedProps || {});
@@ -1898,7 +1895,7 @@ function TimedCalendarEventCard({
       onMouseMove={(e) => positionTooltip(e)}
       onMouseLeave={(e) => {
         e.currentTarget.style.boxShadow = "0 1px 3px hsl(var(--foreground)/0.06)";
-        e.currentTarget.style.zIndex = "10";
+        e.currentTarget.style.zIndex = String(restingZIndex);
         e.currentTarget.style.backgroundColor = `color-mix(in srgb, ${accentColor} 28%, hsl(var(--card)))`;
         e.currentTarget.style.transform = "scaleX(1)";
         hideEventTooltip();
@@ -2238,7 +2235,7 @@ function TutorDayCalendar({
       const filtered = visibleDayTimedEvents.filter((event) =>
         eventBelongsToTutor(event, tutor.key),
       );
-      map[tutor.key] = layoutOverlappingEvents(filtered);
+      map[tutor.key] = layoutDayColumn(filtered);
     });
     return map;
   }, [visibleDayTimedEvents, effectiveTutors]);
@@ -2253,9 +2250,7 @@ function TutorDayCalendar({
     return map;
   }, [dayAllDayEvents, effectiveTutors]);
 
-  // Per-teacher "X P · Y G" for the week (privates / groups); to-dos are excluded.
-  const weekCountByTutor = useMemo(() => weekLessonCountsByTutor(allEvents, focusDate), [allEvents, focusDate]);
-
+  const weekEvents = useMemo(() => eventsInWeekOf(allEvents, focusDate), [allEvents, focusDate]);
 
   const isToday = isSameDate(focusDate, now);
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
@@ -2304,11 +2299,14 @@ function TutorDayCalendar({
           <div ref={headerScrollRef} className="flex-1 overflow-x-hidden">
             <div className="flex" style={{ minWidth: effectiveTutors.length * MIN_COL_WIDTH }}>
           {effectiveTutors.map((tutor, idx) => {
-            const todayCount =
-              dayTimedEvents.filter((e) => isCountedEvent(e) && eventBelongsToTutor(e, tutor.key))
-                .length +
-              (byTutorAllDay[tutor.key]?.filter(isCountedEvent).length ?? 0);
-            const weekCounts = weekCountByTutor[tutor.key] ?? { p: 0, g: 0 };
+            // "N today" is the teacher's one-on-one lessons (privates + intros); group
+            // classes are only in the week's "G".
+            const dayCounts = countLessons([
+              ...dayTimedEvents.filter((e) => eventBelongsToTutor(e, tutor.key)),
+              ...(byTutorAllDay[tutor.key] ?? []),
+            ]);
+            const todayCount = dayCounts.private + dayCounts.intro;
+            const weekCounts = countLessons(weekEvents.filter((e) => eventBelongsToTutor(e, tutor.key)));
             return (
               <div
                 key={tutor.key}
@@ -2351,10 +2349,12 @@ function TutorDayCalendar({
                     {tutor.name || tutor.label || "Unknown"}
                   </span>
                   <div className="mt-1 flex items-center gap-2 text-[11px] leading-none">
-                    <span className="font-medium text-brand">{todayCount} today</span>
+                    <span className="font-medium text-brand" title="This day: private lessons and intros">
+                      {todayCount} today
+                    </span>
                     <span className="h-3 w-px bg-border" aria-hidden="true" />
-                    <span className="text-muted-foreground" title="This week: private lessons · group classes">
-                      {weekCounts.p} P · {weekCounts.g} G
+                    <span className="text-muted-foreground" title="This week: private lessons · intros · group classes">
+                      {weekCounts.private} P{weekCounts.intro > 0 && ` · ${weekCounts.intro} I`} · {weekCounts.group} G
                     </span>
                   </div>
                 </div>
@@ -2451,7 +2451,7 @@ function TutorDayCalendar({
                 const ms = (v) => new Date(v).getTime();
                 const clash = (byTutorTimed[tutor.key] || []).some(
                   (o) =>
-                    !o.extendedProps?.isTodo &&
+                    !isCancelledEventStatus(o.extendedProps?.effectiveStatus) &&
                     ms(o.start) < ms(moved.end) &&
                     ms(o.end) > ms(moved.start),
                 );
@@ -2470,7 +2470,7 @@ function TutorDayCalendar({
                   onEventReassign?.(raw, tutor);
                   return;
                 }
-                setPendingMove({ raw, tutor, isGroup, warnings });
+                setPendingMove({ raw, tutor, isGroup, warnings, clash });
               }}
               onClick={(e) => {
                 if (e.target.closest("[data-event]")) return;
@@ -2552,7 +2552,6 @@ function TutorDayCalendar({
                   ? { border: `1.5px dashed ${accentColor}`, backgroundColor: baseBg, backgroundImage: hatch }
                   : { borderLeft: `3px solid ${accentColor}`, backgroundColor: baseBg };
                 const peekOffset = event.isPeekingBehind ? 8 : 0;
-
                 return (
                   <div
                     key={event.id}
@@ -2587,11 +2586,12 @@ function TutorDayCalendar({
                       width: `calc(100% - ${4 + peekOffset}px)`,
                       ...shapeStyle,
                       boxShadow: "0 1px 3px hsl(var(--foreground)/0.06)",
-                      zIndex: isCancelledEvent ? 5 : 10,
+                      zIndex: isTodo ? TODO_CARD_Z_INDEX : isCancelledEvent ? 5 : 10,
                     }}
                     onMouseEnter={(e) => {
                       e.currentTarget.style.boxShadow = `0 4px 12px ${accentColor}40`;
-                      e.currentTarget.style.zIndex = "20";
+                      // A hovered to-do stays beneath the lessons.
+                      if (!isTodo) e.currentTarget.style.zIndex = "20";
                       e.currentTarget.style.backgroundColor = hoverBg;
                       e.currentTarget.style.transform = "scaleX(1.01)";
                       showEventTooltip(e, event.extendedProps || {});
@@ -2599,7 +2599,7 @@ function TutorDayCalendar({
                     onMouseMove={(e) => positionTooltip(e)}
                     onMouseLeave={(e) => {
                       e.currentTarget.style.boxShadow = "0 1px 3px hsl(var(--foreground)/0.06)";
-                      e.currentTarget.style.zIndex = isCancelledEvent ? "5" : "10";
+                      e.currentTarget.style.zIndex = String(isTodo ? TODO_CARD_Z_INDEX : isCancelledEvent ? 5 : 10);
                       e.currentTarget.style.backgroundColor = baseBg;
                       e.currentTarget.style.transform = "scaleX(1)";
                       hideEventTooltip();
@@ -2700,7 +2700,8 @@ function TutorDayCalendar({
         onConfirm={() => {
           const move = pendingMove;
           setPendingMove(null);
-          if (move) onEventReassign?.(move.raw, move.tutor);
+          // Confirming a clash warning books over it; the server asks otherwise.
+          if (move) onEventReassign?.(move.raw, move.tutor, move.clash);
         }}
       />
     </div>
@@ -2784,8 +2785,8 @@ function TutorWeekCalendar({
     setOverflowPopover(null);
   }, [focusDate, events]);
 
-  // Same rule as the day view's "N today" badge, so a day reads the same in both views:
-  // to-dos and no-charge cancellations aren't lessons.
+  // To-dos and cancelled lessons aren't counted, same as the day view. Group classes are
+  // included here because this badge counts every event on the day.
   const eventCountByDay = useMemo(() => {
     const map = {};
     weekDays.forEach((day) => {
@@ -3537,6 +3538,14 @@ function CalendarPageInner() {
   const [selectedEvent, setSelectedEvent] = useState(null);
   const [slotSelection, setSlotSelection] = useState(null);
   const [hideEmptySlots, setHideEmptySlots] = useState(false);
+  // Every way of opening the booking form goes through here, so the teacher being
+  // filtered on is filled in. A clicked teacher column or lesson still wins.
+  // Read at click time: changing the filter later must not reset an open form.
+  const openComposer = (slot = {}) => {
+    setSlotSelection({ ...slot, instructorId: slot.instructorId || selectedTeacherId || undefined });
+    setSelectedEvent(null);
+    setIsAppointmentPanelOpen(true);
+  };
   const [customSlotMins, setCustomSlotMins] = useState(() => {
     return readCachedSlotMins() ?? DEFAULT_SLOT_MINS;
   });
@@ -3672,10 +3681,13 @@ function CalendarPageInner() {
   // Drag a lesson onto another teacher's column: change only its teacher.
   // The server moves teacherID and the one-item teacherIDs together.
   const handleEventReassign = useCallback(
-    async (raw, tutor) => {
+    async (raw, tutor, allowConflicts = false) => {
       const id = raw?._id;
       if (!id || !tutor?.key) return;
-      const res = await api.put(`/api/calendar/${id}`, { teacherID: tutor.key });
+      const res = await api.put(`/api/calendar/${id}`, {
+        teacherID: tutor.key,
+        ...(allowConflicts ? { allowConflicts: true } : {}),
+      });
       if (res.success) {
         toast.success(`Moved to ${tutor.name || "new teacher"}`);
       } else {
@@ -3780,6 +3792,9 @@ function CalendarPageInner() {
       result = result.filter(
         (e) => (e.extendedProps?.effectiveStatus ?? e.extendedProps?.status ?? "scheduled") === statusFilter,
       );
+    } else {
+      // A cancelled booking leaves its slot empty. Picking a "Cancelled" status still lists them.
+      result = result.filter((e) => !isCancelledEventStatus(e.extendedProps?.effectiveStatus));
     }
     if (selectedTeacherId) {
       result = result.filter((e) => eventBelongsToTutor(e, selectedTeacherId));
@@ -3787,12 +3802,11 @@ function CalendarPageInner() {
     return result;
   }, [events, statusFilter, selectedTeacherId]);
 
-  // Total private lessons for the focused week across the teachers on screen — the
-  // same figure as the sum of the "P" counts in the day-view column headers.
-  const weekPrivateTotal = useMemo(() => {
-    const counts = weekLessonCountsByTutor(filteredEvents, focusDate);
-    return Object.values(counts).reduce((t, c) => t + c.p, 0);
-  }, [filteredEvents, focusDate]);
+  // Total private lessons (intros not included) for the focused week across the teachers on screen.
+  const weekPrivateTotal = useMemo(
+    () => countLessons(eventsInWeekOf(filteredEvents, focusDate)).private,
+    [filteredEvents, focusDate],
+  );
 
   const snappedGridStartMins = slotAlignMins;
 
@@ -4085,7 +4099,7 @@ function CalendarPageInner() {
 
                 <button
                   type="button"
-                  onClick={() => setIsAppointmentPanelOpen(true)}
+                  onClick={() => openComposer()}
                   className="h-8 rounded-[20px] bg-brand px-4 text-[11px] font-bold text-brand-foreground hover:bg-brand-dark active:scale-[0.98] transition-all shrink-0"
                 >
                   + Create
@@ -4094,7 +4108,7 @@ function CalendarPageInner() {
 
               <button
                 type="button"
-                onClick={() => setIsAppointmentPanelOpen(true)}
+                onClick={() => openComposer()}
                 className="lg:hidden h-8 rounded-[20px] bg-brand px-3 text-[11px] font-bold text-brand-foreground hover:bg-brand-dark active:scale-[0.98] transition-all shrink-0"
               >
                 + Create
@@ -4193,11 +4207,7 @@ function CalendarPageInner() {
                       setSelectedEvent(raw);
                       setIsAppointmentPanelOpen(false);
                     }}
-                    onSlotClick={({ date, time, instructorId }) => {
-                      setSlotSelection({ date, time, instructorId });
-                      setSelectedEvent(null);
-                      setIsAppointmentPanelOpen(true);
-                    }}
+                    onSlotClick={openComposer}
                     onColumnReorder={(orderedKeys) => {
                       const orderMap = new Map(orderedKeys.map((k, i) => [k, i]));
                       const byOrder = (a, b) => (orderMap.get(a.key) ?? 999) - (orderMap.get(b.key) ?? 999);
@@ -4224,11 +4234,7 @@ function CalendarPageInner() {
                       setSelectedEvent(raw);
                       setIsAppointmentPanelOpen(false);
                     }}
-                    onSlotClick={({ date, time }) => {
-                      setSlotSelection({ date, time });
-                      setSelectedEvent(null);
-                      setIsAppointmentPanelOpen(true);
-                    }}
+                    onSlotClick={openComposer}
                     customSlotMins={customSlotMins}
                     slotAlignMins={snappedGridStartMins}
                   />
@@ -4296,9 +4302,7 @@ function CalendarPageInner() {
                       dateClick={(arg) => {
                         const clickedDate = arg.dateStr?.slice(0, 10) ?? "";
                         const clickedTime = arg.dateStr?.slice(11, 16) ?? "";
-                        setSlotSelection({ date: clickedDate, time: clickedTime });
-                        setSelectedEvent(null);
-                        setIsAppointmentPanelOpen(true);
+                        openComposer({ date: clickedDate, time: clickedTime });
                       }}
                       navLinkDayClick={(date) =>
                         switchToMode(VIEW_MODE.DAY, date)

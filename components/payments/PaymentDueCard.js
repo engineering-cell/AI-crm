@@ -20,7 +20,13 @@ import {
   closeCheckoutTab,
   CHECKOUT_TOAST,
 } from "@/lib/clover";
-import { PAYMENT_METHODS_WITH_SAVED_CARD, SHORTFALL_METHODS_WITH_TERMINAL } from "@/lib/paymentMethods";
+import {
+  PAYMENT_METHODS_WITH_SAVED_CARD,
+  SHARE_LINK_METHOD,
+  SHARE_LINK_NEEDS_PROCESSOR,
+  SHARE_LINK_UNAVAILABLE,
+  SHORTFALL_METHODS_WITH_TERMINAL,
+} from "@/lib/paymentMethods";
 import { dateInputToISO, todayDateInput } from "@/lib/studioLocalDate";
 import WalletShortfallField, {
   walletPaymentFields,
@@ -29,7 +35,7 @@ import TerminalDeviceField, { terminalTipPayload } from "@/components/payments/T
 import SavedCardField from "@/components/payments/SavedCardField";
 import CheckNumberField from "@/components/payments/CheckNumberField";
 import PaymentMethodPicker from "@/components/payments/PaymentMethodPicker";
-import SendPaymentLinkMenu from "@/components/payments/SendPaymentLinkMenu";
+import { SendLinkChannelPicker, sendPaymentLink } from "@/components/payments/SendPaymentLinkMenu";
 import { fetchWalletBalance } from "@/lib/wallet";
 import { useToast } from "@/components/ui/toast";
 
@@ -57,12 +63,13 @@ export default function PaymentDueCard({
   const [deviceID, setDeviceID] = useState("");
   const [savedCardID, setSavedCardID] = useState("");
   const [checkNumber, setCheckNumber] = useState("");
+  const [linkChannel, setLinkChannel] = useState("email");
   const [newDueDate, setNewDueDate] = useState(
     dueDate ? new Date(dueDate).toISOString().slice(0, 10) : "",
   );
   const [saving, setSaving] = useState(false);
   const toast = useToast();
-  const { ready: cloverReady, provider } = useCardProcessor(locationID);
+  const { ready: cloverReady, provider, loading: processorLoading } = useCardProcessor(locationID);
 
   useEffect(() => {
     if (mode === "pay") fetchWalletBalance(customerID).then(setWalletBalance);
@@ -88,6 +95,16 @@ export default function PaymentDueCard({
   const savedCardNotSelected = payWithSavedCard && !savedCardID;
   const payWithCheque = paymentFields.method === "cheque";
   const amountValid = parseFloat(amount) > 0;
+  // "Share Link" records nothing: it asks the customer to pay the amount typed above.
+  const canSendLink = Boolean(sendLinkTarget && cloverReady && customerID);
+  const isLink = method === SHARE_LINK_METHOD.value;
+  const linkOverBalance = isLink && parseFloat(amount) > Number(outstanding.toFixed(2));
+  // Shown greyed out, with a note, when the studio has no card processor to take it.
+  const linkPossible = Boolean(sendLinkTarget && customerID);
+  const linkUnavailable = linkPossible && !cloverReady && !processorLoading;
+  const methods = linkPossible
+    ? [...PAYMENT_METHODS_WITH_SAVED_CARD, canSendLink ? SHARE_LINK_METHOD : SHARE_LINK_UNAVAILABLE]
+    : PAYMENT_METHODS_WITH_SAVED_CARD;
 
   async function submitPayment() {
     const num = parseFloat(amount);
@@ -95,6 +112,21 @@ export default function PaymentDueCard({
     if (payWithTerminal && !deviceID) return;
     if (payWithSavedCard && !savedCardID) return;
     if (achNotAvailable) return;
+    if (isLink) {
+      if (!canSendLink || linkOverBalance) return;
+      setSaving(true);
+      const sent = await sendPaymentLink({
+        customerID,
+        target: { ...sendLinkTarget, amount: num },
+        channel: linkChannel,
+      });
+      if (sent) {
+        setMode(null);
+        onSuccess();
+      }
+      setSaving(false);
+      return;
+    }
     const checkoutTab = payWithClover || payWithACH ? openCheckoutTab() : null;
     setSaving(true);
     const res = await api.post("/api/payment", {
@@ -228,13 +260,6 @@ export default function PaymentDueCard({
                 Change Due Date
               </Button>
             )}
-            {sendLinkTarget && cloverReady && customerID && (
-              <SendPaymentLinkMenu
-                customerID={customerID}
-                target={sendLinkTarget}
-                onSent={onSuccess}
-              />
-            )}
           </div>
         )}
       </div>
@@ -288,28 +313,33 @@ export default function PaymentDueCard({
                   />
                 </div>
               </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-muted-foreground uppercase tracking-wide mb-1">
-                  Payment Date
-                </label>
-                <div className="relative">
-                  <CalendarDays className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <input
-                    type="date"
-                    value={paymentDate}
-                    max={todayDateInput()}
-                    onChange={(e) => setPaymentDate(e.target.value)}
-                    className="h-10 w-full rounded-lg border border-border bg-background pl-9 pr-2.5 text-[13px] outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/15"
-                  />
+              {!isLink && (
+                <div>
+                  <label className="block text-[11px] font-semibold text-muted-foreground uppercase tracking-wide mb-1">
+                    Payment Date
+                  </label>
+                  <div className="relative">
+                    <CalendarDays className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <input
+                      type="date"
+                      value={paymentDate}
+                      max={todayDateInput()}
+                      onChange={(e) => setPaymentDate(e.target.value)}
+                      className="h-10 w-full rounded-lg border border-border bg-background pl-9 pr-2.5 text-[13px] outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/15"
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
             <div>
               <label className="block text-[11px] font-semibold text-muted-foreground uppercase tracking-wide mb-1">
                 Payment method
               </label>
-              <PaymentMethodPicker methods={PAYMENT_METHODS_WITH_SAVED_CARD} value={method} onChange={setMethod} />
+              <PaymentMethodPicker methods={methods} value={method} onChange={setMethod} />
+              {linkUnavailable && (
+                <p className="text-[11px] text-muted-foreground">{SHARE_LINK_NEEDS_PROCESSOR}</p>
+              )}
             </div>
 
             <WalletShortfallField
@@ -330,19 +360,30 @@ export default function PaymentDueCard({
                 ACH needs Stripe — connect it in Settings → Integrations.
               </p>
             )}
-            {payWithACH && sendLinkTarget && customerID && (
+            {payWithACH && canSendLink && (
               <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2">
                 <p className="text-[11px] text-foreground">
                   Bank transfer redirects off-screen — send a link instead and let the customer pay from their phone.
                 </p>
-                <SendPaymentLinkMenu
-                  customerID={customerID}
-                  target={sendLinkTarget}
-                  onSent={() => {
-                    setMode(null);
-                    onSuccess();
-                  }}
-                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 shrink-0 px-2 text-[11px]"
+                  onClick={() => setMethod(SHARE_LINK_METHOD.value)}
+                >
+                  Share link
+                </Button>
+              </div>
+            )}
+            {isLink && (
+              <div className="space-y-1.5">
+                <SendLinkChannelPicker value={linkChannel} onChange={setLinkChannel} />
+                <p className="text-[11px] text-muted-foreground">
+                  {linkOverBalance
+                    ? `A link can't ask for more than the $${outstanding.toFixed(2)} due.`
+                    : "Nothing is recorded until they pay from the link."}
+                </p>
               </div>
             )}
             <TerminalDeviceField
@@ -377,9 +418,11 @@ export default function PaymentDueCard({
                 type="submit"
                 size="sm"
                 className="bg-success hover:bg-success text-white shadow-sm"
-                disabled={saving || !amountValid || cloverNotConnected || achNotAvailable || terminalNotSelected || savedCardNotSelected}
+                disabled={saving || !amountValid || linkOverBalance || cloverNotConnected || achNotAvailable || terminalNotSelected || savedCardNotSelected}
               >
-                {saving
+                {isLink
+                  ? saving ? "Sending…" : "Send link"
+                  : saving
                   ? payWithTerminal
                     ? "Waiting for terminal…"
                     : "Saving…"

@@ -22,7 +22,6 @@ import { toStudioLocalDate, formatStudioDate, formatStudioTime, studioNow } from
 import { describeBooking, escapeHtml } from "@/lib/booking-info";
 import { deriveEffectiveStatus } from "@/lib/eventStatus";
 import { countLessons, isCountedEvent } from "@/lib/lesson-counts";
-import { layoutDayEvents } from "@/lib/day-layout";
 import { buildPackageSessionOrder, resolveEventPayment } from "@/lib/event-payment";
 import { getCurrentUserId, getEffectiveBranch } from "@/lib/auth";
 import { isOwnScope } from "@/lib/permissions";
@@ -102,9 +101,8 @@ const TIMED_EVENT_CARD_DISPLAY_HEIGHT_PX = 60;
 const TIMED_EVENT_CARD_MIN_HEIGHT_PX = 28;
 /** Vertical gap when stacking overlapping bookings (day view + FullCalendar week). */
 const TIMED_EVENT_CARD_STACK_GAP_PX = 2;
-/** Day view: how far a layered booking is indented over the one beneath it. */
-const LAYER_INDENT_PX = 28;
-const MAX_LAYER_INDENTS = 4;
+/** Timed to-dos: above the all-day to-do backdrop (1), below every lesson card (5 and up). */
+const TODO_CARD_Z_INDEX = 2;
 /** Week view: cards shown before "+N more" for same instructor + same time range. */
 const WEEK_SAME_SLOT_MAX_VISIBLE = 1;
 const BOOKING_CARD_SHELL_CLASS =
@@ -1654,6 +1652,76 @@ function isCancelledEventStatus(status) {
   return status === "cancelled_no_charge" || status === "cancelled_charged";
 }
 
+function layoutOverlappingEvents(events) {
+  const sorted = [...events].sort((a, b) => {
+    const startDiff = new Date(a.start) - new Date(b.start);
+    if (startDiff !== 0) return startDiff;
+    const endDiff = new Date(a.end) - new Date(b.end);
+    if (endDiff !== 0) return endDiff;
+    const aCancelled = isCancelledEventStatus(a.extendedProps?.effectiveStatus);
+    const bCancelled = isCancelledEventStatus(b.extendedProps?.effectiveStatus);
+    if (aCancelled !== bCancelled) return aCancelled ? 1 : -1;
+    return 0;
+  });
+  const active = [];
+  const laidOut = [];
+  let maxLanes = 1;
+
+  sorted.forEach((event) => {
+    const eventStart = new Date(event.start);
+    const eventEnd = new Date(event.end);
+    for (let i = active.length - 1; i >= 0; i--) {
+      if (new Date(active[i].end) <= eventStart) active.splice(i, 1);
+    }
+
+    const isCancelled = isCancelledEventStatus(
+      event.extendedProps?.effectiveStatus,
+    );
+    const sameSlotLiveEvent = isCancelled
+      ? active.find(
+          (e) =>
+            !isCancelledEventStatus(e.extendedProps?.effectiveStatus) &&
+            new Date(e.start).getTime() === eventStart.getTime() &&
+            new Date(e.end).getTime() === eventEnd.getTime(),
+        )
+      : null;
+
+    let lane;
+    if (sameSlotLiveEvent) {
+      lane = sameSlotLiveEvent.lane;
+    } else {
+      const used = new Set(active.map((e) => e.lane));
+      lane = 0;
+      while (used.has(lane)) lane += 1;
+    }
+
+    const withLane = {
+      ...event,
+      lane,
+      isPeekingBehind: Boolean(sameSlotLiveEvent),
+    };
+    active.push(withLane);
+    laidOut.push(withLane);
+    if (!sameSlotLiveEvent) {
+      maxLanes = Math.max(maxLanes, active.length, lane + 1);
+    }
+  });
+
+  return laidOut.map((event) => ({ ...event, totalLanes: maxLanes }));
+}
+
+/**
+ * Day column: lessons and to-dos are stacked separately, so a to-do never takes a lesson's
+ * place or pushes it down. To-dos also sit beneath lessons (TODO_CARD_Z_INDEX).
+ */
+function layoutDayColumn(events) {
+  const isTodo = (e) => Boolean(e.extendedProps?.isTodo);
+  return [
+    ...layoutOverlappingEvents(events.filter(isTodo)),
+    ...layoutOverlappingEvents(events.filter((e) => !isTodo(e))),
+  ];
+}
+
 function getEventStartMinsSinceMidnight(event) {
   const s = new Date(event.start);
   return s.getHours() * 60 + s.getMinutes();
@@ -1678,8 +1746,10 @@ function computeGridTopForStartMins(
 /**
  * Order inside one week-view slot: a real lesson must never hide behind a cancelled one.
  * Live lessons first, then charged cancels / charged no-shows, then no-charge ones.
+ * To-dos come last, so one is never the visible card over a lesson.
  */
 function weekSlotRank(event) {
+  if (event.extendedProps?.isTodo) return 3;
   const status = event.extendedProps?.effectiveStatus;
   if (status === "cancelled_no_charge" || status === "no_show_no_charge") return 2;
   if (status === "cancelled_charged" || status === "no_show_charged") return 1;
@@ -1781,6 +1851,8 @@ function TimedCalendarEventCard({
     effectiveStatus === "cancelled_no_charge" ||
     effectiveStatus === "cancelled_charged";
   const isCompletedEvent = effectiveStatus === "completed";
+  const isTodo = Boolean(event.extendedProps?.isTodo);
+  const restingZIndex = isTodo ? TODO_CARD_Z_INDEX : 10;
   // Sized to the event's own duration — same px-per-minute rate as the time
   // grid — instead of one fixed height for every card regardless of length.
   const durationMins = getEventDurationMins(event) || customSlotMins;
@@ -1811,11 +1883,11 @@ function TimedCalendarEventCard({
         borderLeft: `3px solid ${accentColor}`,
         backgroundColor: `color-mix(in srgb, ${accentColor} 28%, hsl(var(--card)))`,
         boxShadow: "0 1px 3px hsl(var(--foreground)/0.06)",
-        zIndex: 10,
+        zIndex: restingZIndex,
       }}
       onMouseEnter={(e) => {
         e.currentTarget.style.boxShadow = `0 4px 12px ${accentColor}40`;
-        e.currentTarget.style.zIndex = "20";
+        if (!isTodo) e.currentTarget.style.zIndex = "20";
         e.currentTarget.style.backgroundColor = `color-mix(in srgb, ${accentColor} 38%, hsl(var(--card)))`;
         e.currentTarget.style.transform = "scaleX(1.01)";
         showEventTooltip(e, event.extendedProps || {});
@@ -1823,7 +1895,7 @@ function TimedCalendarEventCard({
       onMouseMove={(e) => positionTooltip(e)}
       onMouseLeave={(e) => {
         e.currentTarget.style.boxShadow = "0 1px 3px hsl(var(--foreground)/0.06)";
-        e.currentTarget.style.zIndex = "10";
+        e.currentTarget.style.zIndex = String(restingZIndex);
         e.currentTarget.style.backgroundColor = `color-mix(in srgb, ${accentColor} 28%, hsl(var(--card)))`;
         e.currentTarget.style.transform = "scaleX(1)";
         hideEventTooltip();
@@ -2163,7 +2235,7 @@ function TutorDayCalendar({
       const filtered = visibleDayTimedEvents.filter((event) =>
         eventBelongsToTutor(event, tutor.key),
       );
-      map[tutor.key] = layoutDayEvents(filtered);
+      map[tutor.key] = layoutDayColumn(filtered);
     });
     return map;
   }, [visibleDayTimedEvents, effectiveTutors]);
@@ -2452,15 +2524,13 @@ function TutorDayCalendar({
                   TIMED_EVENT_CARD_MIN_HEIGHT_PX,
                   (durationMins / customSlotMins) * slotRowHeightPx,
                 );
-                // Placed by lib/day-layout: always at its own time, indented when layered
-                // over an earlier booking, sharing the width when they start together.
-                const depth = event.depth || 0;
-                const indent = Math.min(depth, MAX_LAYER_INDENTS) * LAYER_INDENT_PX;
-                const lanes = event.totalLanes || 1;
+                const stackOffset =
+                  (event.lane || 0) * (height + TIMED_EVENT_CARD_STACK_GAP_PX);
                 const top =
                   gridPadTop +
                   ((displayStartMins - dayStartMins) / customSlotMins) *
-                    slotRowHeightPx;
+                    slotRowHeightPx +
+                  stackOffset;
 
                 const accentColor =
                   event.extendedProps?.color || "var(--studio-primary)";
@@ -2482,15 +2552,6 @@ function TutorDayCalendar({
                   ? { border: `1.5px dashed ${accentColor}`, backgroundColor: baseBg, backgroundImage: hatch }
                   : { borderLeft: `3px solid ${accentColor}`, backgroundColor: baseBg };
                 const peekOffset = event.isPeekingBehind ? 8 : 0;
-                // Later starts sit on top, cancelled ones included, or their name is covered.
-                // Only a cancelled booking replaced in the same slot goes to the back.
-                const baseZ = event.isPeekingBehind ? 5 : 10 + depth;
-                const seeThrough = !depth || event.isPeekingBehind;
-                // A see-through card on top of another would mix the two cards' text.
-                const restingShadow = depth
-                  ? "0 0 0 1px hsl(var(--card)), 0 1px 4px hsl(var(--foreground)/0.18)"
-                  : "0 1px 3px hsl(var(--foreground)/0.06)";
-
                 return (
                   <div
                     key={event.id}
@@ -2514,30 +2575,31 @@ function TutorDayCalendar({
                       onEventClick?.(event.extendedProps?.raw);
                     }}
                     className={`absolute cursor-pointer transition-all duration-150 group/event ${BOOKING_CARD_SHELL_CLASS} ${
-                      isCancelledEvent && seeThrough ? "opacity-50" : ""
-                    } ${isCompletedEvent && !depth ? "opacity-80" : ""}`}
+                      isCancelledEvent ? "opacity-50" : ""
+                    } ${isCompletedEvent ? "opacity-80" : ""}`}
                     style={{
                       top: top + peekOffset,
                       height,
                       maxHeight: height,
                       minHeight: height,
-                      left: `calc(${indent + 2 + peekOffset}px + (100% - ${indent}px) * ${(event.lane || 0) / lanes})`,
-                      width: `calc((100% - ${indent}px) / ${lanes} - ${4 + peekOffset}px)`,
+                      left: `${2 + peekOffset}px`,
+                      width: `calc(100% - ${4 + peekOffset}px)`,
                       ...shapeStyle,
-                      boxShadow: restingShadow,
-                      zIndex: baseZ,
+                      boxShadow: "0 1px 3px hsl(var(--foreground)/0.06)",
+                      zIndex: isTodo ? TODO_CARD_Z_INDEX : isCancelledEvent ? 5 : 10,
                     }}
                     onMouseEnter={(e) => {
                       e.currentTarget.style.boxShadow = `0 4px 12px ${accentColor}40`;
-                      e.currentTarget.style.zIndex = "30";
+                      // A hovered to-do stays beneath the lessons.
+                      if (!isTodo) e.currentTarget.style.zIndex = "20";
                       e.currentTarget.style.backgroundColor = hoverBg;
                       e.currentTarget.style.transform = "scaleX(1.01)";
                       showEventTooltip(e, event.extendedProps || {});
                     }}
                     onMouseMove={(e) => positionTooltip(e)}
                     onMouseLeave={(e) => {
-                      e.currentTarget.style.boxShadow = restingShadow;
-                      e.currentTarget.style.zIndex = String(baseZ);
+                      e.currentTarget.style.boxShadow = "0 1px 3px hsl(var(--foreground)/0.06)";
+                      e.currentTarget.style.zIndex = String(isTodo ? TODO_CARD_Z_INDEX : isCancelledEvent ? 5 : 10);
                       e.currentTarget.style.backgroundColor = baseBg;
                       e.currentTarget.style.transform = "scaleX(1)";
                       hideEventTooltip();
@@ -3730,6 +3792,9 @@ function CalendarPageInner() {
       result = result.filter(
         (e) => (e.extendedProps?.effectiveStatus ?? e.extendedProps?.status ?? "scheduled") === statusFilter,
       );
+    } else {
+      // A cancelled booking leaves its slot empty. Picking a "Cancelled" status still lists them.
+      result = result.filter((e) => !isCancelledEventStatus(e.extendedProps?.effectiveStatus));
     }
     if (selectedTeacherId) {
       result = result.filter((e) => eventBelongsToTutor(e, selectedTeacherId));

@@ -58,9 +58,15 @@ export default function PaymentMethodPicker({ methods, value, onChange, classNam
           <button
             key={m.value}
             type="button"
+            // A method shown but not usable here (e.g. Share Link with no card processor):
+            // greyed out, with the reason as its tooltip.
+            disabled={m.disabled}
+            title={m.disabled ? m.hint : undefined}
             onClick={() => onChange(m.value)}
             className={`flex flex-col items-center justify-center gap-1 rounded-lg border py-2.5 text-[10.5px] font-medium transition-all ${
-              active
+              m.disabled
+                ? 'cursor-not-allowed border-border bg-muted/40 text-muted-foreground/50'
+                : active
                 ? 'border-[var(--studio-primary)] bg-[var(--studio-primary)]/10 text-[var(--studio-primary)] shadow-sm'
                 : 'border-border bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground'
             }`}

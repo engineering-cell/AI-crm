@@ -53,7 +53,6 @@ import CustomerStatusHistory from "@/components/customers/CustomerStatusHistory"
 import CustomerInboxThread from "@/components/customers/CustomerInboxThread";
 import LoadingSpinner from "@/components/shared/LoadingSpinner";
 import LocationSelector from "@/components/shared/LocationSelector";
-import SendPaymentLinkMenu from "@/components/payments/SendPaymentLinkMenu";
 import AutopayControl from "@/components/payments/AutopayControl";
 import PayInstallmentDialog from "@/components/payments/PayInstallmentDialog";
 import PaymentDueCard from "@/components/payments/PaymentDueCard";
@@ -1195,7 +1194,6 @@ function PaymentSchedule({
   defaultOpen = false,
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  const { ready: cloverReady } = useCardProcessor(locationID || plan);
 
   // A flexible schedule's pending total can drift from the real outstanding
   // balance (a wallet credit, refund, or a payment collected outside the
@@ -1391,17 +1389,6 @@ function PaymentSchedule({
                               >
                                 Change Due Date
                               </Button>
-                              {cloverReady && customerID && (
-                                <SendPaymentLinkMenu
-                                  customerID={customerID}
-                                  target={{
-                                    kind: "installment",
-                                    paymentPlanID: plan._id,
-                                    installmentIndex: idx,
-                                  }}
-                                  onSent={onSent}
-                                />
-                              )}
                               <Button
                                 size="sm"
                                 className="h-7 px-2.5 text-[11px] bg-success hover:bg-success text-white"
@@ -2762,18 +2749,6 @@ function PackagesTab({ customerID, locationID }) {
                     </div>
                   ))}
                 </div>
-
-                {/* Chasing an outstanding balance is the moment this is wanted, so the
-                    action sits where the balance is read. */}
-                {outstanding > 0 && cloverReady && (
-                  <div className="mt-2 flex justify-end">
-                    <SendPaymentLinkMenu
-                      customerID={customerID}
-                      target={{ kind: "package", enrollmentID: enr._id }}
-                      onSent={load}
-                    />
-                  </div>
-                )}
 
                 {/* Payment plan / scheduled-flexible installment schedule */}
                 {plansMap[String(enr._id)] && (
@@ -4412,6 +4387,35 @@ function EnrollmentsTab({
                         </div>
                       )}
 
+                    {/* A payment-plan package still owing money with no pending installment to
+                        pay (e.g. imported without its schedule) would otherwise have no way
+                        to collect: the same Payment Due card, with Pay Now and Share Link. */}
+                    {cp.billingType === "payment_plan" &&
+                      enr.status !== "cancelled" &&
+                      cp.status !== "cancelled" &&
+                      cp.paymentStatus !== "paid" &&
+                      outstanding > 0 &&
+                      !plansMap[String(enr._id)]?.installments?.some(
+                        (i) => i.status === "pending",
+                      ) && (
+                        <div className="mt-5 border-t border-border pt-5">
+                          <p className="text-[12px] font-bold text-foreground uppercase tracking-widest mb-3">
+                            Payment Due
+                          </p>
+                          <PaymentDueCard
+                            itemName={cp.packageName}
+                            badgeLabel="Payment Plan"
+                            amountDue={outstanding}
+                            customerID={customerID}
+                            locationID={locationID}
+                            paymentType="package_purchase"
+                            paymentTarget={{ enrollmentID: enr._id }}
+                            sendLinkTarget={{ kind: "package", enrollmentID: enr._id }}
+                            onSuccess={load}
+                          />
+                        </div>
+                      )}
+
                     {/* Services — coverage of completed / scheduled lessons by the money collected */}
                     {services.length > 0 && (
                       <EnrollmentServicesTable
@@ -5604,6 +5608,7 @@ function PurchasesTab({ customerID, customerName, locationID, initialPurchaseID 
                           locationID={locationID}
                           paymentType="event_purchase"
                           paymentTarget={{ purchaseID: r._id }}
+                          sendLinkTarget={{ kind: "purchase", purchaseID: r._id }}
                           onSuccess={load}
                         />
                       </div>
@@ -6116,6 +6121,9 @@ function IntroTab({ customer }) {
   const [cancelling, setCancelling] = useState(false);
   const [editingPurchase, setEditingPurchase] = useState(false);
   const [savingPurchase, setSavingPurchase] = useState(false);
+  // Cancel the intro purchase itself (not just its lesson).
+  const [cancelIntroOpen, setCancelIntroOpen] = useState(false);
+  const [cancellingIntro, setCancellingIntro] = useState(false);
   const [editForm, setEditForm] = useState({
     amount: "",
     description: "",
@@ -6171,6 +6179,38 @@ function IntroTab({ customer }) {
       toast.error(err?.message || "Failed to cancel.");
     } finally {
       setCancelling(false);
+    }
+  }
+
+  // The same choices as cancelling any other purchase: refund the way it was paid,
+  // credit the wallet, or no refund.
+  async function handleCancelIntro(refundOption, refundAmount) {
+    const p = data?.purchase;
+    if (!p || cancellingIntro) return;
+    setCancellingIntro(true);
+    try {
+      const res = await api.post(`/api/customer/${customer._id}/intro/cancel`, {
+        paymentRequestID: p._id,
+        refundOption,
+        refundAmount,
+      });
+      if (res.success) {
+        toast.success(
+          refundOption === "refund"
+            ? `Intro cancelled. ${formatIntroMoney(refundAmount)} refunded.`
+            : refundOption === "wallet_credit"
+              ? `Intro cancelled. ${formatIntroMoney(refundAmount)} added to their wallet.`
+              : "Intro cancelled.",
+        );
+        setCancelIntroOpen(false);
+        await load();
+      } else {
+        toast.error(res.error || "Failed to cancel the intro.");
+      }
+    } catch (err) {
+      toast.error(err?.message || "Failed to cancel the intro.");
+    } finally {
+      setCancellingIntro(false);
     }
   }
 
@@ -6421,16 +6461,31 @@ function IntroTab({ customer }) {
               </div>
             </div>
             {purchase && !editingPurchase && hasPermission("settings", "Billings", "write") && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-8 gap-1.5 text-[11px]"
-                onClick={openEditPurchase}
-              >
-                <Pencil className="h-3 w-3" />
-                Edit
-              </Button>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 gap-1.5 text-[11px]"
+                  onClick={openEditPurchase}
+                >
+                  <Pencil className="h-3 w-3" />
+                  Edit
+                </Button>
+                {/* A taken intro can't be cancelled; the backend refuses it too. */}
+                {!introConsumed && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-8 gap-1.5 text-[11px] text-destructive hover:text-destructive"
+                    onClick={() => setCancelIntroOpen(true)}
+                  >
+                    <XCircle className="h-3 w-3" />
+                    Cancel intro
+                  </Button>
+                )}
+              </div>
             )}
           </div>
 
@@ -6607,6 +6662,16 @@ function IntroTab({ customer }) {
               </p>
             </div>
           )}
+
+          <CancelRefundDialog
+            open={cancelIntroOpen}
+            onClose={() => !cancellingIntro && setCancelIntroOpen(false)}
+            title="Cancel Intro"
+            itemName={purchase?.description || "this intro"}
+            maxRefundable={Math.max(0, Number(data?.refundable) || 0)}
+            submitting={cancellingIntro}
+            onConfirm={handleCancelIntro}
+          />
         </div>
 
         {/* Lesson card */}

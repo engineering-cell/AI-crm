@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { Plus, RotateCcw, X, Infinity as InfinityIcon, ChevronDown, Snowflake } from 'lucide-react'
 import api from '@/lib/api'
 import { formatDate } from '@/lib/utils'
-import { formatStudioDate, formatStudioTime, dateInputToISO, todayDateInput } from '@/lib/studioLocalDate'
+import { formatStudioDate, formatStudioTime } from '@/lib/studioLocalDate'
 import { useStudioTimezone } from '@/lib/hooks/useStudioTimezone'
 import { toast } from '@/components/ui/toast'
 import { Button } from '@/components/ui/button'
@@ -13,16 +13,9 @@ import GlobalLoader from '@/components/shared/GlobalLoader'
 import CancelRefundDialog from '@/components/shared/CancelRefundDialog'
 import FreezeMembershipDialog from '@/components/shared/FreezeMembershipDialog'
 import AssignMembershipForm from './AssignMembershipForm'
-import SendPaymentLinkMenu from '@/components/payments/SendPaymentLinkMenu'
+import PayInstallmentDialog from '@/components/payments/PayInstallmentDialog'
 import PaymentDueCard from '@/components/payments/PaymentDueCard'
 import AutopayControl from '@/components/payments/AutopayControl'
-import { useCardProcessor } from '@/app/settings/payments/useCardProcessor'
-import { openCheckoutTab, navigateCheckoutTab, closeCheckoutTab, CHECKOUT_TOAST } from '@/lib/clover'
-import { NO_DEVICE_PAYMENT_METHODS, SHORTFALL_METHODS_WITH_TERMINAL } from '@/lib/paymentMethods'
-import TerminalDeviceField, { terminalTipPayload } from '@/components/payments/TerminalDeviceField'
-import WalletShortfallField, { walletPaymentFields } from '@/components/payments/WalletShortfallField'
-import PaymentMethodPicker from '@/components/payments/PaymentMethodPicker'
-import { fetchWalletBalance } from '@/lib/wallet'
 
 const ANNUAL_FREEZE_CAP_DAYS = 60
 
@@ -45,114 +38,6 @@ function fmtDate(iso) {
   return formatDate(iso) || '—'
 }
 
-function PayInstallmentDialog({ target, onClose, onPaid, locationID }) {
-  const [method, setMethod] = useState('cash')
-  const [shortfallMethod, setShortfallMethod] = useState('cash')
-  const [walletBalance, setWalletBalance] = useState(0)
-  const [paymentDate, setPaymentDate] = useState(todayDateInput)
-  const [paying, setPaying] = useState(false)
-  const [deviceID, setDeviceID] = useState('')
-  const { ready: cloverReady } = useCardProcessor(locationID || target?.plan)
-
-  const customerID = target?.plan?.customerID
-  useEffect(() => {
-    if (customerID) fetchWalletBalance(customerID?._id ?? customerID).then(setWalletBalance)
-  }, [customerID])
-
-  if (!target) return null
-  const { plan, index } = target
-  const inst = plan.installments[index]
-  const amountDue = Number(inst.amount) || 0
-
-  // A wallet short of the installment is topped up by the shortfall method, and that is
-  // what reaches Clover — so it decides whether a checkout tab is opened.
-  const paymentFields = walletPaymentFields({
-    method,
-    shortfallMethod,
-    balance: walletBalance,
-    amountDue,
-  })
-  const payWithClover = paymentFields.method === 'card' && cloverReady
-  const cloverNotConnected = paymentFields.method === 'card' && !cloverReady
-  // The reader can collect what the wallet leaves of an installment.
-  const payWithTerminal = paymentFields.method === 'terminal'
-  const terminalNotSelected = payWithTerminal && !deviceID
-
-  async function handlePay() {
-    const checkoutTab = payWithClover ? openCheckoutTab() : null
-    setPaying(true)
-    try {
-      const r = await api.post(`/api/payment-plan/${plan._id}/pay-installment`, {
-        installmentIndex: index,
-        paymentDate: dateInputToISO(paymentDate),
-        ...paymentFields,
-        ...(payWithTerminal ? { deviceID, ...terminalTipPayload() } : {}),
-      })
-      if (r.success) {
-        if (r.data?.checkoutUrl) {
-          navigateCheckoutTab(checkoutTab, r.data.checkoutUrl)
-          toast.success(CHECKOUT_TOAST)
-        } else if (r.data?.pending && payWithTerminal) {
-          closeCheckoutTab(checkoutTab)
-          toast.success('Charge sent to the reader — waiting for the card')
-        } else {
-          closeCheckoutTab(checkoutTab)
-          toast.success('Installment paid')
-        }
-        onPaid()
-      } else {
-        closeCheckoutTab(checkoutTab)
-        toast.error('Payment failed', { description: r.error })
-      }
-    } finally { setPaying(false) }
-  }
-
-  return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center">
-      <div className="fixed inset-0 bg-background/80 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative z-[61] w-[420px] rounded-xl border border-border bg-card p-5 shadow-2xl">
-        <h3 className="text-sm font-semibold text-foreground mb-1">Record Payment</h3>
-        <p className="text-[12px] text-muted-foreground mb-4">
-          Payment {index + 1} · <span className="font-semibold text-foreground">${Number(inst.amount).toFixed(2)}</span>
-        </p>
-        <label className="text-[12px] font-medium text-foreground block mb-1">Method</label>
-        <PaymentMethodPicker methods={NO_DEVICE_PAYMENT_METHODS} value={method} onChange={setMethod} />
-        <label className="text-[12px] font-medium text-foreground block mb-1 mt-3">Payment date</label>
-        <input
-          type="date"
-          value={paymentDate}
-          onChange={(e) => setPaymentDate(e.target.value)}
-          className="h-9 w-full rounded-lg border border-border bg-background text-sm px-2.5 focus:outline-none focus:ring-2 focus:ring-brand/30"
-        />
-        <WalletShortfallField
-          className="mt-2"
-          method={method}
-          balance={walletBalance}
-          amountDue={amountDue}
-          shortfallMethod={shortfallMethod}
-          onShortfallMethodChange={setShortfallMethod}
-          methods={SHORTFALL_METHODS_WITH_TERMINAL}
-        />
-        <TerminalDeviceField
-          method={paymentFields.method}
-          locationID={locationID || target?.plan}
-          deviceID={deviceID}
-          onDeviceChange={setDeviceID}
-        />
-        {cloverNotConnected && (
-          <p className="mt-2 text-[11px] text-warning">Connect a card processor (Clover or Stripe) in Settings → Integrations to charge a card.</p>
-        )}
-        <div className="flex justify-end gap-2 mt-4">
-          <Button variant="outline" size="sm" onClick={onClose} disabled={paying}>Cancel</Button>
-          <Button size="sm" onClick={handlePay} disabled={paying || cloverNotConnected || terminalNotSelected} className="bg-success hover:bg-success text-white">
-            {paying ? 'Saving…' : payWithClover ? 'Pay by card' : `Pay $${Number(inst.amount).toFixed(2)}`}
-          </Button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
 export default function CustomerMembershipsTab({ customerID, locationID }) {
   // Lesson times are UTC instants — render them in the studio's zone, never the browser's.
   const studioTz = useStudioTimezone()
@@ -168,7 +53,6 @@ export default function CustomerMembershipsTab({ customerID, locationID }) {
   const [freezing, setFreezing] = useState(false)
   const [calendarEvents, setCalendarEvents] = useState([])
   const [expandedServices, setExpandedServices] = useState(new Set())
-  const { ready: cloverReady } = useCardProcessor(locationID)
 
   function toggleService(key) {
     setExpandedServices((prev) => {
@@ -456,17 +340,10 @@ export default function CustomerMembershipsTab({ customerID, locationID }) {
                           {/* An expired or used-up membership can still owe money — only cancelling ends it. */}
                           {inst.status === 'pending' && ['active', 'past_due'].includes(plan.status) && m.status !== 'cancelled' && (
                             <>
-                              {cloverReady && (
-                                <SendPaymentLinkMenu
-                                  customerID={customerID}
-                                  target={{ kind: 'installment', paymentPlanID: plan._id, installmentIndex: idx }}
-                                  onSent={load}
-                                />
-                              )}
                               <Button
                                 size="sm"
                                 className="h-7 px-2.5 text-[11px] bg-success hover:bg-success text-white"
-                                onClick={() => setPayTarget({ plan, index: idx })}
+                                onClick={() => setPayTarget({ plan, index: idx, billingType: m.billingType })}
                               >
                                 Pay
                               </Button>
@@ -598,7 +475,15 @@ export default function CustomerMembershipsTab({ customerID, locationID }) {
         </SheetContent>
       </Sheet>
 
-      <PayInstallmentDialog target={payTarget} locationID={locationID} onClose={() => setPayTarget(null)} onPaid={() => { setPayTarget(null); load() }} />
+      <PayInstallmentDialog
+        open={Boolean(payTarget)}
+        plan={payTarget?.plan}
+        installmentIndex={payTarget?.index}
+        billingType={payTarget?.billingType}
+        locationID={locationID}
+        onClose={() => setPayTarget(null)}
+        onSuccess={load}
+      />
 
       <CancelRefundDialog
         open={Boolean(cancelTarget)}

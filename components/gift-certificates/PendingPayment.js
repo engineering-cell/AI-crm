@@ -15,7 +15,8 @@ const POLL_MS = 4000;
 export default function PendingPayment({ certificate, onChange }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const terminal = certificate.payment.method === "terminal";
+  const method = certificate.payment.method;
+  const channel = { email: "email", sms: "text", both: "email and text" }[certificate.payment.linkChannel] || "email";
 
   useEffect(() => {
     let stale = false;
@@ -42,11 +43,19 @@ export default function PendingPayment({ certificate, onChange }) {
   return (
     <div className="space-y-3 rounded-xl border border-border bg-background p-4 text-center">
       <Loader2 className="mx-auto h-5 w-5 animate-spin text-brand" />
-      <p className="text-[13px] font-semibold">Waiting for the {money(certificate.amount)} card payment</p>
+      <p className="text-[13px] font-semibold">
+        {method === "link" ? `Payment link sent for ${money(certificate.amount)}` : `Waiting for the ${money(certificate.amount)} ${method === "ach" ? "bank" : "card"} payment`}
+      </p>
       <p className="text-[12px] text-muted-foreground">
-        {terminal
+        {method === "terminal"
           ? "Ask the buyer to tap or insert their card on the reader."
-          : "Complete it on the Stripe page that opened. This updates by itself."}{" "}
+          : method === "link"
+            ? `Sent to ${certificate.purchaser.name} by ${channel}. They pay by card or bank account through Stripe; this page doesn't need to stay open.`
+            : method === "saved_card"
+              ? "The saved card is being charged through Stripe."
+              : method === "ach"
+                ? "Complete it on the Stripe page that opened. Bank payments can take a few business days to clear."
+                : "Complete it on the Stripe page that opened. This updates by itself."}{" "}
         The certificate is created once Stripe confirms.
       </p>
       <div className="flex flex-wrap justify-center gap-2">
@@ -57,7 +66,7 @@ export default function PendingPayment({ certificate, onChange }) {
         )}
         <Button type="button" size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => run("check-payment")}>Check now</Button>
         <button type="button" disabled={Boolean(busy)} onClick={() => run("cancel-payment")} className="text-[12px] font-medium text-destructive hover:underline disabled:opacity-50">
-          Cancel payment
+          {method === "link" ? "Cancel link" : "Cancel payment"}
         </button>
       </div>
       {error && <p role="alert" className="text-[12px] text-destructive">{error}</p>}

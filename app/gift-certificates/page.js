@@ -14,12 +14,11 @@ import SellGiftCertificateSheet from "@/components/gift-certificates/SellGiftCer
 import api from "@/lib/api";
 import { hasPermission } from "@/lib/permissions";
 import PendingPayment from "@/components/gift-certificates/PendingPayment";
-import { GIFT_PAYMENT_METHODS, GIFT_STATUS, giftItems, isPaidGift, money, refundOptions } from "@/lib/gift-certificates";
+import { GIFT_STATUS, giftItems, isPaidGift, methodLabel, money, refundOptions } from "@/lib/gift-certificates";
 
 const PAGE_SIZE = 20;
 const TABS = [["", "All"], ["unclaimed", "Unclaimed"], ["applied", "Applied"], ["voided", "Voided"], ["pending_payment", "Awaiting payment"]];
 const date = (value) => new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-const methodLabel = (value) => GIFT_PAYMENT_METHODS.find((m) => m.value === value)?.label || value;
 const accountHref = (customer) => `/settings/users-roles/customers/${customer._id}`;
 
 function StatusPill({ status }) {
@@ -39,7 +38,10 @@ function CertificateDetail({ certificate, canWrite, canVoid, onClose, onApply, o
     setVoiding(false);
     setReason("");
     setError("");
-    setRefundMethod(certificate ? refundOptions(certificate)[0].value : "cash");
+    // Back the way it was paid by default: the card, or the same cash/cheque/other.
+    const options = certificate ? refundOptions(certificate) : [];
+    const paidBy = certificate?.payment?.method;
+    setRefundMethod(options.find((o) => o.value === paidBy)?.value || options[0]?.value || "cash");
   }, [certificate?._id]);
 
   if (!certificate) return null;
@@ -95,7 +97,7 @@ function CertificateDetail({ certificate, canWrite, canVoid, onClose, onApply, o
           </dl>
           {certificate.status === "pending_payment" && canWrite && <PendingPayment certificate={certificate} onChange={onChanged} />}
           {certificate.status === "not_paid" && (
-            <p className="text-[12px] text-muted-foreground">The card was never charged, so this is not a gift certificate.</p>
+            <p className="text-[12px] text-muted-foreground">It was never paid, so this is not a gift certificate.</p>
           )}
           {(isPaidGift(certificate) || certificate.status === "voided") && <GiftCertificateCard certificate={certificate} />}
 
@@ -104,8 +106,10 @@ function CertificateDetail({ certificate, canWrite, canVoid, onClose, onApply, o
               <p className="text-[12px] font-semibold text-destructive">Void this certificate?</p>
               <p className="text-[11px] text-destructive/90">It can no longer be used, and {money(certificate.amount)} is taken off your sales.{" "}
                 {refundMethod === certificate.payment.method && certificate.payment.stripePaymentIntentId
-                  ? "The card is refunded now."
-                  : "Return the money to the purchaser yourself."}</p>
+                  ? certificate.payment.method === "ach" ? "The bank payment is refunded through Stripe now." : "The card is refunded through Stripe now."
+                  : refundMethod === "wallet"
+                    ? "It goes back to the wallet it was paid from now."
+                    : "Return the money to the purchaser yourself."}</p>
               <input aria-label="Reason" className="h-9 w-full rounded-lg border border-border bg-background px-3 text-[12px]" placeholder="Reason (required)" value={reason} onChange={(e) => setReason(e.target.value)} />
               <label className="flex items-center gap-2 text-[12px]">
                 Refunded by

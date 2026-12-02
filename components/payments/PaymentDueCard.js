@@ -23,6 +23,8 @@ import {
 import {
   PAYMENT_METHODS_WITH_SAVED_CARD,
   SHARE_LINK_METHOD,
+  SHARE_LINK_NEEDS_PROCESSOR,
+  SHARE_LINK_UNAVAILABLE,
   SHORTFALL_METHODS_WITH_TERMINAL,
 } from "@/lib/paymentMethods";
 import { dateInputToISO, todayDateInput } from "@/lib/studioLocalDate";
@@ -67,7 +69,7 @@ export default function PaymentDueCard({
   );
   const [saving, setSaving] = useState(false);
   const toast = useToast();
-  const { ready: cloverReady, provider } = useCardProcessor(locationID);
+  const { ready: cloverReady, provider, loading: processorLoading } = useCardProcessor(locationID);
 
   useEffect(() => {
     if (mode === "pay") fetchWalletBalance(customerID).then(setWalletBalance);
@@ -97,8 +99,11 @@ export default function PaymentDueCard({
   const canSendLink = Boolean(sendLinkTarget && cloverReady && customerID);
   const isLink = method === SHARE_LINK_METHOD.value;
   const linkOverBalance = isLink && parseFloat(amount) > Number(outstanding.toFixed(2));
-  const methods = canSendLink
-    ? [...PAYMENT_METHODS_WITH_SAVED_CARD, SHARE_LINK_METHOD]
+  // Shown greyed out, with a note, when the studio has no card processor to take it.
+  const linkPossible = Boolean(sendLinkTarget && customerID);
+  const linkUnavailable = linkPossible && !cloverReady && !processorLoading;
+  const methods = linkPossible
+    ? [...PAYMENT_METHODS_WITH_SAVED_CARD, canSendLink ? SHARE_LINK_METHOD : SHARE_LINK_UNAVAILABLE]
     : PAYMENT_METHODS_WITH_SAVED_CARD;
 
   async function submitPayment() {
@@ -332,6 +337,9 @@ export default function PaymentDueCard({
                 Payment method
               </label>
               <PaymentMethodPicker methods={methods} value={method} onChange={setMethod} />
+              {linkUnavailable && (
+                <p className="text-[11px] text-muted-foreground">{SHARE_LINK_NEEDS_PROCESSOR}</p>
+              )}
             </div>
 
             <WalletShortfallField

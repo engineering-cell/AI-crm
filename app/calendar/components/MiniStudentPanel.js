@@ -1959,6 +1959,7 @@ export default function MiniStudentPanel({
                             locationID={locationID}
                             paymentType="event_purchase"
                             paymentTarget={{ purchaseID: r._id }}
+                            sendLinkTarget={{ kind: "purchase", purchaseID: r._id }}
                             onSuccess={reloadPurchases}
                           />
                         )

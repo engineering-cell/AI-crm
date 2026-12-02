@@ -24,7 +24,12 @@ import {
   closeCheckoutTab,
   CHECKOUT_TOAST,
 } from "@/lib/clover";
-import { PAYMENT_METHODS_WITH_SAVED_CARD, SHARE_LINK_METHOD } from "@/lib/paymentMethods";
+import {
+  PAYMENT_METHODS_WITH_SAVED_CARD,
+  SHARE_LINK_METHOD,
+  SHARE_LINK_NEEDS_PROCESSOR,
+  SHARE_LINK_UNAVAILABLE,
+} from "@/lib/paymentMethods";
 import { dateInputToISO, todayDateInput } from "@/lib/studioLocalDate";
 import { SHORTFALL_METHODS_WITH_TERMINAL } from "@/lib/paymentMethods";
 import WalletShortfallField, {
@@ -70,7 +75,7 @@ export default function PayInstallmentDialog({
   const [linkChannel, setLinkChannel] = useState("email");
   const [saving, setSaving] = useState(false);
   const toast = useToast();
-  const { ready: cloverReady, provider } = useCardProcessor(locationID || plan);
+  const { ready: cloverReady, provider, loading: processorLoading } = useCardProcessor(locationID || plan);
 
   useEffect(() => {
     if (open && plan?.customerID) {
@@ -110,8 +115,10 @@ export default function PayInstallmentDialog({
   const customerID = plan?.customerID?._id ?? plan?.customerID;
   const canSendLink = Boolean(cloverReady && customerID);
   const isLink = method === SHARE_LINK_METHOD.value;
-  const methods = canSendLink
-    ? [...PAYMENT_METHODS_WITH_SAVED_CARD, SHARE_LINK_METHOD]
+  // Shown greyed out, with a note, when the studio has no card processor to take it.
+  const linkUnavailable = Boolean(customerID) && !cloverReady && !processorLoading;
+  const methods = customerID
+    ? [...PAYMENT_METHODS_WITH_SAVED_CARD, canSendLink ? SHARE_LINK_METHOD : SHARE_LINK_UNAVAILABLE]
     : PAYMENT_METHODS_WITH_SAVED_CARD;
   // A link is for this installment, so it can ask for less than it, never more.
   const linkOverInstallment =
@@ -362,6 +369,9 @@ export default function PayInstallmentDialog({
 
           <FormField label="Payment method" required>
             <PaymentMethodPicker methods={methods} value={method} onChange={setMethod} />
+            {linkUnavailable && (
+              <p className="text-[11px] text-muted-foreground">{SHARE_LINK_NEEDS_PROCESSOR}</p>
+            )}
           </FormField>
 
           {isLink && (

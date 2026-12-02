@@ -13,7 +13,8 @@ vi.mock('@/lib/api', () => ({
   },
 }))
 vi.mock('@/lib/wallet', () => ({ fetchWalletBalance: vi.fn(async () => 0) }))
-vi.mock('@/app/settings/payments/useCardProcessor', () => ({ useCardProcessor: () => ({ ready: true, provider: 'stripe' }) }))
+const processor = vi.hoisted(() => ({ ready: true }))
+vi.mock('@/app/settings/payments/useCardProcessor', () => ({ useCardProcessor: () => ({ ready: processor.ready, provider: processor.ready ? 'stripe' : null, loading: false }) }))
 vi.mock('@/components/ui/toast', () => {
   const toast = { success: vi.fn(), error: vi.fn() }
   return { useToast: () => toast, toast }
@@ -44,7 +45,10 @@ const calls = () => [
 ]
 
 describe('Pay Installment: Share Link', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    processor.ready = true
+  })
 
   it('sends a link for the whole payment, with no date and no schedule change', async () => {
     const { onClose } = open()
@@ -86,5 +90,15 @@ describe('Pay Installment: Share Link', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(api.patch).not.toHaveBeenCalled()
     expect(api.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('is shown greyed out, with a note, when the studio has no card processor', () => {
+    processor.ready = false
+    render(<PayInstallmentDialog open onClose={() => {}} plan={plan} installmentIndex={1} billingType="flexible" locationID="loc1" onSuccess={() => {}} />)
+    const link = screen.getByRole('button', { name: 'Share Link' })
+    expect(link).toBeDisabled()
+    expect(screen.getAllByText(/Connect Stripe or Clover in Settings → Integrations to send payment links/).length).toBeGreaterThan(0)
+    fireEvent.click(link)
+    expect(screen.queryByRole('button', { name: 'Send link' })).toBeNull()
   })
 })

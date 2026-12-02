@@ -4387,6 +4387,35 @@ function EnrollmentsTab({
                         </div>
                       )}
 
+                    {/* A payment-plan package still owing money with no pending installment to
+                        pay (e.g. imported without its schedule) would otherwise have no way
+                        to collect: the same Payment Due card, with Pay Now and Share Link. */}
+                    {cp.billingType === "payment_plan" &&
+                      enr.status !== "cancelled" &&
+                      cp.status !== "cancelled" &&
+                      cp.paymentStatus !== "paid" &&
+                      outstanding > 0 &&
+                      !plansMap[String(enr._id)]?.installments?.some(
+                        (i) => i.status === "pending",
+                      ) && (
+                        <div className="mt-5 border-t border-border pt-5">
+                          <p className="text-[12px] font-bold text-foreground uppercase tracking-widest mb-3">
+                            Payment Due
+                          </p>
+                          <PaymentDueCard
+                            itemName={cp.packageName}
+                            badgeLabel="Payment Plan"
+                            amountDue={outstanding}
+                            customerID={customerID}
+                            locationID={locationID}
+                            paymentType="package_purchase"
+                            paymentTarget={{ enrollmentID: enr._id }}
+                            sendLinkTarget={{ kind: "package", enrollmentID: enr._id }}
+                            onSuccess={load}
+                          />
+                        </div>
+                      )}
+
                     {/* Services — coverage of completed / scheduled lessons by the money collected */}
                     {services.length > 0 && (
                       <EnrollmentServicesTable
@@ -5579,6 +5608,7 @@ function PurchasesTab({ customerID, customerName, locationID, initialPurchaseID 
                           locationID={locationID}
                           paymentType="event_purchase"
                           paymentTarget={{ purchaseID: r._id }}
+                          sendLinkTarget={{ kind: "purchase", purchaseID: r._id }}
                           onSuccess={load}
                         />
                       </div>

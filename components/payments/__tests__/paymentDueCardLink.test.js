@@ -11,7 +11,8 @@ vi.mock('@/lib/api', () => ({
   },
 }))
 vi.mock('@/lib/wallet', () => ({ fetchWalletBalance: vi.fn(async () => 0) }))
-vi.mock('@/app/settings/payments/useCardProcessor', () => ({ useCardProcessor: () => ({ ready: true, provider: 'stripe' }) }))
+const processor = vi.hoisted(() => ({ ready: true }))
+vi.mock('@/app/settings/payments/useCardProcessor', () => ({ useCardProcessor: () => ({ ready: processor.ready, provider: processor.ready ? 'stripe' : null, loading: false }) }))
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn() }), toast: { success: vi.fn(), error: vi.fn() } }))
 import api from '@/lib/api'
 
@@ -24,7 +25,10 @@ const open = () => {
 }
 
 describe('PaymentDueCard payment link', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    processor.ready = true
+  })
 
   it('sends a link for the typed part of the balance and records no payment', async () => {
     open()
@@ -41,5 +45,13 @@ describe('PaymentDueCard payment link', () => {
     fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '800' } })
     expect(screen.getByRole('button', { name: 'Send link' })).toBeDisabled()
     expect(screen.getByText(/can't ask for more than the \$713\.00 due/)).toBeTruthy()
+  })
+
+  it('is shown greyed out, with a note, when the studio has no card processor', () => {
+    processor.ready = false
+    render(<PaymentDueCard itemName="Silver" amountDue={713} customerID="c1" locationID="loc1" paymentType="package_purchase" paymentTarget={{ enrollmentID: 'e1' }} sendLinkTarget={target} onSuccess={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Pay Now' }))
+    expect(screen.getByRole('button', { name: 'Share Link' })).toBeDisabled()
+    expect(screen.getByText(/Connect Stripe or Clover in Settings → Integrations to send payment links/)).toBeTruthy()
   })
 })

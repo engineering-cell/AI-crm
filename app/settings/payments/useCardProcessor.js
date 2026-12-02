@@ -22,5 +22,8 @@ export function useCardProcessor(locationID) {
   else if (cloverReady && !stripeReady) provider = 'clover'
   else if (cloverReady && stripeReady) provider = 'clover' // both, no explicit choice
 
-  return { ready: cloverReady || stripeReady, provider, cloverReady, stripeReady }
+  // Still asking either processor whether it is connected.
+  const loading = clover.status === 'loading' || stripe.status === 'loading'
+
+  return { ready: cloverReady || stripeReady, provider, cloverReady, stripeReady, loading }
 }

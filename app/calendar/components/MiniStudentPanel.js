@@ -22,8 +22,6 @@ import EnrollMenu from "@/components/enrollment/EnrollMenu";
 import { CreateEventPurchaseDialog } from "@/app/settings/setup/components/EventsPurchases";
 import PayInstallmentDialog from "@/components/payments/PayInstallmentDialog";
 import PaymentDueCard from "@/components/payments/PaymentDueCard";
-import SendPaymentLinkMenu from "@/components/payments/SendPaymentLinkMenu";
-import { useCardProcessor } from "@/app/settings/payments/useCardProcessor";
 import { hasPermission } from "@/lib/permissions";
 
 const TABS = [
@@ -1190,7 +1188,6 @@ export default function MiniStudentPanel({
     if (Array.isArray(loc)) return loc[0]?._id || loc[0] || undefined;
     return loc._id || loc;
   })();
-  const { ready: cardProcessorReady } = useCardProcessor(locationID);
 
   const tabs = (
     <div
@@ -1962,6 +1959,7 @@ export default function MiniStudentPanel({
                             locationID={locationID}
                             paymentType="event_purchase"
                             paymentTarget={{ purchaseID: r._id }}
+                            sendLinkTarget={{ kind: "purchase", purchaseID: r._id }}
                             onSuccess={reloadPurchases}
                           />
                         )
@@ -2526,17 +2524,6 @@ export default function MiniStudentPanel({
                                   >
                                     Pay Now
                                   </button>
-                                  {cardProcessorReady && customerId && (
-                                    <SendPaymentLinkMenu
-                                      customerID={customerId}
-                                      target={{
-                                        kind: "installment",
-                                        paymentPlanID: item.plan?._id,
-                                        installmentIndex: item.installmentIdx,
-                                      }}
-                                      onSent={onPaymentSuccess}
-                                    />
-                                  )}
                                   <button
                                     type="button"
                                     onClick={() =>

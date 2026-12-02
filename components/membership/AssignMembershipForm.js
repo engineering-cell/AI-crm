@@ -10,7 +10,8 @@ import { Label } from '@/components/ui/label'
 import { useCardProcessor } from '@/app/settings/payments/useCardProcessor'
 import { openCheckoutTab, navigateCheckoutTab, closeCheckoutTab, CHECKOUT_TOAST } from '@/lib/clover'
 
-import { NO_DEVICE_PAYMENT_METHODS, SAVED_CARD_METHOD, SHARE_LINK_METHOD, SHORTFALL_METHODS } from '@/lib/paymentMethods'
+import { NO_DEVICE_PAYMENT_METHODS, PAYMENT_METHODS, SAVED_CARD_METHOD, SHARE_LINK_METHOD, SHORTFALL_METHODS } from '@/lib/paymentMethods'
+import TerminalDeviceField from '@/components/payments/TerminalDeviceField'
 import SavedCardField from '@/components/payments/SavedCardField'
 import AutopayOption, { turnOnAutopay } from '@/components/payments/AutopayOption'
 import WalletShortfallField, { walletShortfall } from '@/components/payments/WalletShortfallField'
@@ -23,6 +24,10 @@ import { formatDate } from '@/lib/utils'
 // Wallet sits beside the other methods; a balance too small asks how to collect the rest.
 // POST /api/customer-membership charges the saved card itself.
 const MEMBERSHIP_METHODS = [...NO_DEVICE_PAYMENT_METHODS, SAVED_CARD_METHOD, SHARE_LINK_METHOD]
+// Stripe studios can also charge the card reader, as on every other payment screen:
+// a one-time sale or a schedule's first payment, and what the wallet leaves of either.
+const TERMINAL_METHOD = PAYMENT_METHODS.find((m) => m.value === 'terminal')
+const METHODS_WITH_READER = [...MEMBERSHIP_METHODS, TERMINAL_METHOD]
 // A schedule's card charge takes the whole installment, so only these can share one with the wallet.
 const PLAN_SHORTFALL_METHODS = SHORTFALL_METHODS.filter((m) => ['cash', 'cheque'].includes(m.value))
 
@@ -46,6 +51,7 @@ export default function AssignMembershipForm({ customerID, locationID, onSuccess
   const isLink = method === SHARE_LINK_METHOD.value
   const [checkNumber, setCheckNumber] = useState('')
   const [savedCardID, setSavedCardID] = useState('')
+  const [deviceID, setDeviceID] = useState('')
   // A card belongs to one customer; never carry it over to the next.
   const [autopayOn, setAutopayOn] = useState(false)
   const [autopayCardID, setAutopayCardID] = useState('')
@@ -61,7 +67,12 @@ export default function AssignMembershipForm({ customerID, locationID, onSuccess
   const [walletBalance, setWalletBalance] = useState(null)
   const [shortfallMethod, setShortfallMethod] = useState('cash')
   const [walletAmount, setWalletAmount] = useState('')
-  const { ready: cloverReady } = useCardProcessor(locationID)
+  const { ready: cloverReady, provider } = useCardProcessor(locationID)
+  // The reader is Stripe-only for memberships; the backend refuses it for other studios.
+  const readerAvailable = provider === 'stripe'
+  const paymentMethods = readerAvailable ? METHODS_WITH_READER : MEMBERSHIP_METHODS
+  const oneTimeShortfallMethods = readerAvailable ? [...SHORTFALL_METHODS, TERMINAL_METHOD] : SHORTFALL_METHODS
+  const planShortfallMethods = readerAvailable ? [...PLAN_SHORTFALL_METHODS, TERMINAL_METHOD] : PLAN_SHORTFALL_METHODS
   // Set while a "Review and Pay" agreement session is pending acceptance —
   // the membership isn't assigned and nothing is charged until this resolves.
   const [agreementGate, setAgreementGate] = useState(null)
@@ -138,6 +149,9 @@ export default function AssignMembershipForm({ customerID, locationID, onSuccess
 
   const bySavedCard = chargeMethod === SAVED_CARD_METHOD.value && collectToday > 0
   const savedCardNotSelected = bySavedCard && !savedCardID
+  // The reader charges either directly or for what the wallet leaves.
+  const byTerminal = chargeMethod === 'terminal' && remaining > 0
+  const terminalNotSelected = byTerminal && !deviceID
 
   // Autopay covers renewals and a schedule's installments. Not offered while the first
   // installment goes out as a payment link: it could be charged while they are paying.
@@ -254,6 +268,10 @@ export default function AssignMembershipForm({ customerID, locationID, onSuccess
         billing.method = chargeMethod
         if (chargeMethod === 'cheque') billing.checkNumber = checkNumber
         if (walletApplied > 0) billing.walletAmount = walletApplied
+        if (byTerminal) {
+          if (!deviceID) { toast.error('Select a terminal to charge'); return }
+          billing.deviceID = deviceID
+        }
       }
     }
     else if (billingType === 'flexible') {
@@ -276,6 +294,10 @@ export default function AssignMembershipForm({ customerID, locationID, onSuccess
       if (chargeMethod === 'cheque') billing.checkNumber = checkNumber
       if (walletApplied > 0) billing.walletAmount = walletApplied
       if (flexInitialAmountN > 0) billing.collectNow = collectInitialNow && !isLink
+      if (byTerminal && collectingFlexInitial) {
+        if (!deviceID) { toast.error('Select a terminal to charge'); return }
+        billing.deviceID = deviceID
+      }
     }
     if (!isLink) billing.collectDate = dateInputToISO(paymentDate)
     if (bySavedCard) billing.savedCardID = savedCardID
@@ -297,7 +319,18 @@ export default function AssignMembershipForm({ customerID, locationID, onSuccess
           toast.success(CHECKOUT_TOAST)
         } else {
           closeCheckoutTab(checkoutTab)
-          toast.success(result.data?.pending ? 'Card charged — confirming with Stripe' : 'Membership assigned')
+          if (result.data?.readerError) {
+            // The membership was saved (unpaid); assigning again would create a second one.
+            toast.error("Membership assigned, but the reader couldn't take the payment", {
+              description: `${result.data.readerError}. Collect it from Payment Due.`,
+            })
+          } else toast.success(
+            result.data?.terminalPayment
+              ? 'Charge sent to the reader — waiting for the card'
+              : result.data?.pending
+                ? 'Card charged — confirming with Stripe'
+                : 'Membership assigned',
+          )
         }
         const newID = result.data?.customerMembership?._id
         if (autopayAvailable && autopayOn && newID) {
@@ -444,7 +477,7 @@ export default function AssignMembershipForm({ customerID, locationID, onSuccess
           {price > 0 && (
             <div className="flex flex-col gap-1.5">
               <Label>Payment Method</Label>
-              <PaymentMethodPicker methods={MEMBERSHIP_METHODS} value={method} onChange={(m) => { setMethod(m); setWalletAmount('') }} />
+              <PaymentMethodPicker methods={paymentMethods} value={method} onChange={(m) => { setMethod(m); setWalletAmount('') }} />
               <WalletShortfallField
                 method={method}
                 balance={walletBalance}
@@ -453,14 +486,16 @@ export default function AssignMembershipForm({ customerID, locationID, onSuccess
                 onWalletAmountChange={setWalletAmount}
                 shortfallMethod={shortfallMethod}
                 onShortfallMethodChange={setShortfallMethod}
+                methods={oneTimeShortfallMethods}
               />
+              <TerminalDeviceField method={byTerminal ? 'terminal' : ''} locationID={locationID} deviceID={deviceID} onDeviceChange={setDeviceID} />
               <CheckNumberField method={chargeMethod} checkNumber={checkNumber} onChange={setCheckNumber} />
               <SavedCardField method={method} locationID={locationID} customerID={customerID} cardToken={savedCardID} onCardChange={setSavedCardID} />
               {isLink && <SendLinkChannelPicker value={linkChannel} onChange={setLinkChannel} />}
             </div>
           )}
-          {/* A saved card is charged now, so there is no date to back-date. */}
-          {price > 0 && !isLink && !bySavedCard && (
+          {/* A saved card or the reader is charged now, so there is no date to back-date. */}
+          {price > 0 && !isLink && !bySavedCard && !byTerminal && (
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="am-payment-date">Payment date</Label>
               <Input id="am-payment-date" type="date" value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} className="h-9 w-[180px]" />
@@ -534,7 +569,7 @@ export default function AssignMembershipForm({ customerID, locationID, onSuccess
               {collectInitialNow && (
                 <div className="flex flex-col gap-1.5">
                   <Label>Payment Method</Label>
-                  <PaymentMethodPicker methods={MEMBERSHIP_METHODS} value={method} onChange={(m) => { setMethod(m); setWalletAmount('') }} />
+                  <PaymentMethodPicker methods={paymentMethods} value={method} onChange={(m) => { setMethod(m); setWalletAmount('') }} />
                   <WalletShortfallField
                     method={method}
                     balance={walletBalance}
@@ -543,13 +578,14 @@ export default function AssignMembershipForm({ customerID, locationID, onSuccess
                     onWalletAmountChange={setWalletAmount}
                     shortfallMethod={shortfallMethod}
                     onShortfallMethodChange={setShortfallMethod}
-                    methods={PLAN_SHORTFALL_METHODS}
+                    methods={planShortfallMethods}
                   />
+                  <TerminalDeviceField method={byTerminal ? 'terminal' : ''} locationID={locationID} deviceID={deviceID} onDeviceChange={setDeviceID} />
                   <CheckNumberField method={chargeMethod} checkNumber={checkNumber} onChange={setCheckNumber} />
                   <SavedCardField method={method} locationID={locationID} customerID={customerID} cardToken={savedCardID} onCardChange={setSavedCardID} />
                   {isLink ? (
                     <SendLinkChannelPicker value={linkChannel} onChange={setLinkChannel} />
-                  ) : bySavedCard ? null : (
+                  ) : bySavedCard || byTerminal ? null : (
                     <>
                       <Label htmlFor="am-flex-payment-date">Payment date</Label>
                       <Input id="am-flex-payment-date" type="date" value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} className="h-9 w-[180px]" />
@@ -588,7 +624,7 @@ export default function AssignMembershipForm({ customerID, locationID, onSuccess
         )}
         <div className="flex justify-end gap-2">
           {onCancel && <Button variant="outline" onClick={onCancel} disabled={submitting}>Cancel</Button>}
-          <Button onClick={() => handleSubmit()} disabled={submitting || walletOver || cloverNotConnected || savedCardNotSelected || autopayNotSelected || (billingType === 'flexible' && !flexBalanced)} className="bg-brand hover:bg-brand-dark text-brand-foreground">
+          <Button onClick={() => handleSubmit()} disabled={submitting || walletOver || cloverNotConnected || savedCardNotSelected || terminalNotSelected || autopayNotSelected || (billingType === 'flexible' && !flexBalanced)} className="bg-brand hover:bg-brand-dark text-brand-foreground">
             {submitting ? 'Assigning…' : payWithClover ? 'Pay by card' : 'Assign Membership'}
           </Button>
         </div>

@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 
 const ISSUE_OPTIONS = [
   { value: 'repeated_question', label: 'Repeated question' },
@@ -36,6 +37,64 @@ function ReviewFields({ values, onChange, prefix, disabled }) {
 
 function updateField(setValues, field, value) {
   setValues((current) => ({ ...current, [field]: value }))
+}
+
+export function ConversationRagForm({ initialValues, saving, error, onSubmit, onCancel }) {
+  const [values, setValues] = useState(() => ({
+    customerMessage: initialValues.customerMessage,
+    agentMessage: initialValues.agentMessage,
+    correctedReply: '',
+    reason: '',
+    issueType: '',
+  }))
+
+  const submit = (event) => {
+    event.preventDefault()
+    const cleaned = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim()]))
+    if (!cleaned.customerMessage && !cleaned.agentMessage) return
+    if (!cleaned.correctedReply || !cleaned.reason || !cleaned.issueType) return
+    onSubmit(cleaned)
+  }
+
+  return (
+    <Dialog open onClose={onCancel} maxWidth="2xl">
+      <DialogContent onClose={onCancel} className="max-h-[90vh] overflow-y-auto">
+        <DialogHeader className="mb-4 pr-8">
+          <DialogTitle>Add conversation example to RAG</DialogTitle>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-4">
+          <div className="space-y-1">
+            <label htmlFor="conversation-rag-customer" className="block text-sm font-semibold">Customer message</label>
+            <Textarea id="conversation-rag-customer" value={values.customerMessage} onChange={(event) => updateField(setValues, 'customerMessage', event.target.value)} disabled={saving} maxLength={2000} rows={3} />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="conversation-rag-agent" className="block text-sm font-semibold">Agent message</label>
+            <Textarea id="conversation-rag-agent" value={values.agentMessage} onChange={(event) => updateField(setValues, 'agentMessage', event.target.value)} disabled={saving} maxLength={4000} rows={3} />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="conversation-rag-corrected" className="block text-sm font-semibold">Correct reply</label>
+            <Textarea id="conversation-rag-corrected" value={values.correctedReply} onChange={(event) => updateField(setValues, 'correctedReply', event.target.value)} disabled={saving} maxLength={4000} required rows={4} />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="conversation-rag-reason" className="block text-sm font-semibold">Reason of flagging</label>
+            <Textarea id="conversation-rag-reason" value={values.reason} onChange={(event) => updateField(setValues, 'reason', event.target.value)} disabled={saving} maxLength={2000} required rows={3} />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="conversation-rag-issue" className="block text-sm font-semibold">Issue type</label>
+            <Select id="conversation-rag-issue" value={values.issueType} onChange={(event) => updateField(setValues, 'issueType', event.target.value)} disabled={saving} required>
+              <option value="">Select an issue</option>
+              {ISSUE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </Select>
+          </div>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" disabled={saving} onClick={onCancel}>Cancel</Button>
+            <Button type="submit" disabled={saving}>{saving ? 'Adding…' : 'Add to RAG'}</Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
 }
 
 export function PassedSubmissionForm({ initialReply, onSubmit, saving }) {

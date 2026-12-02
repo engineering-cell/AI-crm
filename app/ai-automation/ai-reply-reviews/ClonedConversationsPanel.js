@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { clonedConversationApi } from '@/lib/clonedConversationApi'
+import { useToast } from '@/components/ui/toast'
+import { ConversationRagForm } from './ReviewCaseForms'
 
 const BASE_PATH = '/api/sms-reply-reviews/live'
 const PAGE_SIZE = 20
@@ -22,6 +24,22 @@ function conversationPath(studioId, inboundId) {
 function reviewPath(studioId, inboundId) {
   const query = new URLSearchParams({ sourceLocationID: studioId })
   return `${BASE_PATH}/conversations/${encodeURIComponent(inboundId)}/review?${query}`
+}
+
+function ragExamplePath(studioId, inboundId) {
+  const query = new URLSearchParams({ sourceLocationID: studioId })
+  return `${BASE_PATH}/conversations/${encodeURIComponent(inboundId)}/rag-examples?${query}`
+}
+
+function messageDraft(messages, index) {
+  const selected = messages[index]
+  const isCustomer = selected.role === 'customer'
+  const adjacent = messages[index - 1]
+  return {
+    selectedMessageId: selected.id,
+    customerMessage: (isCustomer ? selected.text : adjacent?.role === 'customer' && adjacent.text) || '',
+    agentMessage: (!isCustomer ? selected.text : adjacent?.role === 'agent' && adjacent.text) || '',
+  }
 }
 
 function formatDate(value) {
@@ -92,7 +110,7 @@ function ReviewOutcome({ outcome, onOpenCases }) {
   )
 }
 
-function ConversationDetail({ conversation, canWrite, reviewing, outcome, onReview, onOpenCases }) {
+function ConversationDetail({ conversation, canWrite, reviewing, outcome, onReview, onOpenCases, onEdit }) {
   const hasAgentMessage = conversation.messages?.some((message) => message.role === 'agent')
   return (
     <article className="space-y-4 rounded-xl border border-border bg-card p-4 shadow-sm">
@@ -101,9 +119,13 @@ function ConversationDetail({ conversation, canWrite, reviewing, outcome, onRevi
         <p className="text-xs text-muted-foreground">{conversation.studioName}</p>
       </div>
       <ol className="space-y-2">
-        {conversation.messages?.map((message) => (
+        {conversation.messages?.map((message, index) => (
           <li key={message.id} className="space-y-2 rounded-lg border border-border bg-muted/20 p-3 text-sm">
-            <span className="font-semibold">{message.role === 'customer' ? 'Customer' : 'Agent'}</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold">{message.role === 'customer' ? 'Customer' : 'Agent'}</span>
+              {canWrite && <Button type="button" size="sm" variant="outline" disabled={reviewing}
+                onClick={() => onEdit(index)} aria-label={`Edit message ${index + 1} for RAG`}>Edit</Button>}
+            </div>
             <p className="whitespace-pre-wrap break-words">{message.text}</p>
             <p className="text-xs text-muted-foreground">{formatDate(message.createdAt)}</p>
           </li>
@@ -123,6 +145,7 @@ function ConversationDetail({ conversation, canWrite, reviewing, outcome, onRevi
 }
 
 export default function ClonedConversationsPanel({ canRead, canWrite, focusConversation, onCasesCreated, onOpenCases }) {
+  const toast = useToast()
   const [studios, setStudios] = useState([])
   const [studioId, setStudioId] = useState('')
   const [studioError, setStudioError] = useState('')
@@ -140,6 +163,9 @@ export default function ClonedConversationsPanel({ canRead, canWrite, focusConve
   const [detailLoading, setDetailLoading] = useState(false)
   const [reviewing, setReviewing] = useState(false)
   const [outcome, setOutcome] = useState(null)
+  const [ragDraft, setRagDraft] = useState(null)
+  const [ragSaving, setRagSaving] = useState(false)
+  const [ragError, setRagError] = useState('')
 
   useEffect(() => {
     const timer = setTimeout(() => setSearch(searchInput.trim()), 300)
@@ -215,6 +241,8 @@ export default function ClonedConversationsPanel({ canRead, canWrite, focusConve
       setDetail(null)
       setDetailError('')
       setOutcome(null)
+      setRagDraft(null)
+      setRagError('')
       setDetailLoading(true)
       const result = await clonedConversationApi.get(conversationPath(studioId, selectedId))
       if (!active) return
@@ -227,6 +255,7 @@ export default function ClonedConversationsPanel({ canRead, canWrite, focusConve
   }, [canRead, studioId, selectedId])
 
   const selectStudio = (nextStudioId) => {
+    setRagDraft(null)
     setStudioId(nextStudioId)
     setPage(1)
     setSelectedId('')
@@ -237,6 +266,7 @@ export default function ClonedConversationsPanel({ canRead, canWrite, focusConve
   }
 
   const changeSearch = (value) => {
+    setRagDraft(null)
     setSearchInput(value)
     setPage(1)
     setConversations([])
@@ -249,6 +279,7 @@ export default function ClonedConversationsPanel({ canRead, canWrite, focusConve
   }
 
   const changePage = (nextPage) => {
+    setRagDraft(null)
     setPage(nextPage)
     setSelectedId('')
     setDetail(null)
@@ -269,6 +300,36 @@ export default function ClonedConversationsPanel({ canRead, canWrite, focusConve
       if (result.data?.cases?.length) onCasesCreated()
     } finally {
       setReviewing(false)
+    }
+  }
+
+  const openRagForm = (index) => {
+    if (!canWrite || !detail?.messages?.[index]) return
+    setRagError('')
+    setRagDraft(messageDraft(detail.messages, index))
+  }
+
+  const closeRagForm = () => {
+    if (!ragSaving) setRagDraft(null)
+  }
+
+  const addRagExample = async (values) => {
+    if (!canWrite || !ragDraft || ragSaving || !studioId || !selectedId) return
+    setRagSaving(true)
+    setRagError('')
+    try {
+      const result = await clonedConversationApi.post(ragExamplePath(studioId, selectedId), {
+        selectedMessageId: ragDraft.selectedMessageId,
+        ...values,
+      })
+      if (!result.success || result.data?.indexed !== true) {
+        setRagError(result.error || 'The backend did not confirm that this example was added to RAG.')
+        return
+      }
+      setRagDraft(null)
+      toast.success('Example added to RAG.')
+    } finally {
+      setRagSaving(false)
     }
   }
 
@@ -332,10 +393,12 @@ export default function ClonedConversationsPanel({ canRead, canWrite, focusConve
             {detailLoading && <p className="p-4 text-sm text-muted-foreground">Loading conversation…</p>}
             {detailError && <p role="alert" className="p-4 text-sm text-destructive">{detailError}</p>}
             {!detailLoading && detail && <ConversationDetail conversation={detail} canWrite={canWrite} reviewing={reviewing}
-              outcome={outcome} onReview={runReview} onOpenCases={onOpenCases} />}
+              outcome={outcome} onReview={runReview} onOpenCases={onOpenCases} onEdit={openRagForm} />}
           </div>
         </div>
       )}
+      {ragDraft && <ConversationRagForm key={ragDraft.selectedMessageId} initialValues={ragDraft}
+        saving={ragSaving} error={ragError} onSubmit={addRagExample} onCancel={closeRagForm} />}
     </section>
   )
 }

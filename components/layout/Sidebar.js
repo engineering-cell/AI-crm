@@ -110,6 +110,7 @@ const navItems = [
       { name: 'Setup', href: '/settings/setup' },
       { name: 'Integrations', href: '/settings/integrations' },
       { name: 'Billing', href: '/settings/billing' },
+      { name: 'Gift Certificates', href: '/gift-certificates' },
       { name: 'Activity Log', href: '/settings/activity-log' },
     ],
   },
@@ -361,7 +362,7 @@ export default function Sidebar({ mobileOpen, setMobileOpen }) {
                 item.href === '/'
                   ? pathname === '/'
                   : item.name === 'Settings'
-                    ? pathname.startsWith('/settings')
+                    ? pathname.startsWith('/settings') || pathname.startsWith('/gift-certificates')
                     : item.href &&
                       (pathname === item.href || pathname.startsWith(`${item.href}/`))
 

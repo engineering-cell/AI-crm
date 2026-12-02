@@ -6122,7 +6122,7 @@ function IntroTab({ customer }) {
   const [editingPurchase, setEditingPurchase] = useState(false);
   const [savingPurchase, setSavingPurchase] = useState(false);
   // Cancel the intro purchase itself (not just its lesson).
-  const [cancelIntro, setCancelIntro] = useState(null); // { walletCredit, reason }
+  const [cancelIntroOpen, setCancelIntroOpen] = useState(false);
   const [cancellingIntro, setCancellingIntro] = useState(false);
   const [editForm, setEditForm] = useState({
     amount: "",
@@ -6182,28 +6182,27 @@ function IntroTab({ customer }) {
     }
   }
 
-  async function handleCancelIntro() {
+  // The same choices as cancelling any other purchase: refund the way it was paid,
+  // credit the wallet, or no refund.
+  async function handleCancelIntro(refundOption, refundAmount) {
     const p = data?.purchase;
-    if (!p || !cancelIntro || cancellingIntro) return;
-    const credit = Number(cancelIntro.walletCredit || 0);
-    if (!Number.isFinite(credit) || credit < 0 || credit > Number(p.amount)) {
-      toast.error(`Wallet credit must be between $0 and ${formatIntroMoney(p.amount)}.`);
-      return;
-    }
+    if (!p || cancellingIntro) return;
     setCancellingIntro(true);
     try {
       const res = await api.post(`/api/customer/${customer._id}/intro/cancel`, {
         paymentRequestID: p._id,
-        walletCredit: credit,
-        reason: String(cancelIntro.reason || "").trim() || undefined,
+        refundOption,
+        refundAmount,
       });
       if (res.success) {
         toast.success(
-          credit > 0
-            ? `Intro cancelled. ${formatIntroMoney(credit)} added to their wallet.`
-            : "Intro cancelled.",
+          refundOption === "refund"
+            ? `Intro cancelled. ${formatIntroMoney(refundAmount)} refunded.`
+            : refundOption === "wallet_credit"
+              ? `Intro cancelled. ${formatIntroMoney(refundAmount)} added to their wallet.`
+              : "Intro cancelled.",
         );
-        setCancelIntro(null);
+        setCancelIntroOpen(false);
         await load();
       } else {
         toast.error(res.error || "Failed to cancel the intro.");
@@ -6480,7 +6479,7 @@ function IntroTab({ customer }) {
                     size="sm"
                     variant="outline"
                     className="h-8 gap-1.5 text-[11px] text-destructive hover:text-destructive"
-                    onClick={() => setCancelIntro({ walletCredit: String(purchase.amount ?? 0), reason: "" })}
+                    onClick={() => setCancelIntroOpen(true)}
                   >
                     <XCircle className="h-3 w-3" />
                     Cancel intro
@@ -6664,75 +6663,15 @@ function IntroTab({ customer }) {
             </div>
           )}
 
-          <Dialog
-            open={Boolean(cancelIntro)}
-            onOpenChange={(v) => {
-              if (!v && !cancellingIntro) setCancelIntro(null);
-            }}
-          >
-            <DialogContent className="max-w-sm">
-              <DialogHeader>
-                <DialogTitle>Cancel intro</DialogTitle>
-              </DialogHeader>
-              {cancelIntro && purchase && (
-                <div className="space-y-4">
-                  <p className="text-[12px] text-muted-foreground">
-                    Cancels {purchase.description || "this intro"}
-                    {upcoming ? " and its booked lesson" : ""}. It can no longer be booked.
-                  </p>
-                  <div>
-                    <p className="text-[11px] font-medium text-muted-foreground mb-1">
-                      Credit to wallet ($)
-                    </p>
-                    <input
-                      type="number"
-                      min="0"
-                      step="any"
-                      max={purchase.amount}
-                      value={cancelIntro.walletCredit}
-                      onChange={(e) => setCancelIntro((c) => ({ ...c, walletCredit: e.target.value }))}
-                      className="h-9 w-full rounded-lg border border-border bg-background px-3 text-[13px] outline-none focus:border-primary"
-                    />
-                    <p className="text-[11px] text-muted-foreground mt-1">
-                      Up to {formatIntroMoney(purchase.amount)}. Enter 0 if the money was already
-                      refunded or will be refunded to their card with Refund.
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] font-medium text-muted-foreground mb-1">
-                      Reason (optional)
-                    </p>
-                    <input
-                      type="text"
-                      value={cancelIntro.reason}
-                      onChange={(e) => setCancelIntro((c) => ({ ...c, reason: e.target.value }))}
-                      className="h-9 w-full rounded-lg border border-border bg-background px-3 text-[13px] outline-none focus:border-primary"
-                    />
-                  </div>
-                  <div className="flex justify-end gap-2 pt-1">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={cancellingIntro}
-                      onClick={() => setCancelIntro(null)}
-                    >
-                      Keep intro
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="destructive"
-                      disabled={cancellingIntro}
-                      onClick={handleCancelIntro}
-                    >
-                      {cancellingIntro ? "Cancelling…" : "Cancel intro"}
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </DialogContent>
-          </Dialog>
+          <CancelRefundDialog
+            open={cancelIntroOpen}
+            onClose={() => !cancellingIntro && setCancelIntroOpen(false)}
+            title="Cancel Intro"
+            itemName={purchase?.description || "this intro"}
+            maxRefundable={Math.max(0, Number(data?.refundable) || 0)}
+            submitting={cancellingIntro}
+            onConfirm={handleCancelIntro}
+          />
         </div>
 
         {/* Lesson card */}

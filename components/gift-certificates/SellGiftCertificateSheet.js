@@ -55,6 +55,94 @@ const submitLabel = (method, total) =>
     wallet: `Pay ${money(total)} from wallet`,
   })[method] || (isStripeMethod(method) ? `Charge ${money(total)}` : "Record payment & create certificate");
 
+/**
+ * The recipient's printed name. Suggests matching customers as you type, but any name can be
+ * typed: the recipient is often someone who isn't a customer yet.
+ */
+function RecipientField({ value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [results, setResults] = useState([]);
+  const [highlight, setHighlight] = useState(-1);
+
+  useEffect(() => {
+    const term = value.trim();
+    if (!open || term.length < 2) {
+      setResults([]);
+      return undefined;
+    }
+    let stale = false;
+    const timer = setTimeout(async () => {
+      const res = await api.get(`/api/customer?limit=8&search=${encodeURIComponent(term)}`);
+      if (!stale) {
+        setResults(res.success && Array.isArray(res.data) ? res.data : []);
+        setHighlight(-1);
+      }
+    }, 250);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [open, value]);
+
+  const pick = (customer) => {
+    onChange(nameWithMembers(customer));
+    setOpen(false);
+  };
+  const onKeyDown = (e) => {
+    if (!open || !results.length) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      setHighlight((h) => (h + step + results.length) % results.length);
+    } else if (e.key === "Enter" && highlight >= 0) {
+      e.preventDefault();
+      pick(results[highlight]);
+    } else if (e.key === "Escape") {
+      setOpen(false);
+    }
+  };
+
+  return (
+    <div className="relative">
+      <input
+        id="gift-recipient"
+        role="combobox"
+        aria-expanded={open && results.length > 0}
+        aria-controls="gift-recipient-options"
+        className={field}
+        value={value}
+        placeholder="Type a name or pick a customer"
+        onChange={(e) => {
+          onChange(e.target.value);
+          setOpen(true);
+        }}
+        onFocus={() => setOpen(true)}
+        // Delayed so a click on a suggestion lands before the list closes.
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onKeyDown={onKeyDown}
+        autoComplete="off"
+      />
+      {open && results.length > 0 && (
+        <ul id="gift-recipient-options" role="listbox" className="absolute left-0 right-0 z-20 mt-1 max-h-48 overflow-y-auto rounded-lg border border-border bg-background py-1 shadow-lg">
+          {results.map((c, i) => (
+            <li
+              key={c._id}
+              role="option"
+              aria-selected={i === highlight}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => pick(c)}
+              className={`cursor-pointer px-3 py-1.5 text-[12px] ${i === highlight ? "bg-muted" : "hover:bg-muted/50"}`}
+            >
+              {nameWithMembers(c)}
+              {c.phoneNumber && <span className="ml-2 text-[11px] text-muted-foreground">{c.phoneNumber}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** The existing customer paying by wallet or saved card. */
 function PayerSearch({ payer, onChange }) {
   const [search, setSearch] = useState("");
@@ -416,7 +504,10 @@ export default function SellGiftCertificateSheet({ open, onClose, onSold }) {
               {form.method === "link" && form.channel !== "email" && (
                 <label><span className={labelClass}>Purchaser phone</span><input type="tel" className={field} value={form.purchaserPhone} onChange={(e) => set({ purchaserPhone: e.target.value })} autoComplete="off" /></label>
               )}
-              <label><span className={labelClass}>For (printed name, optional)</span><input className={field} value={form.recipientName} onChange={(e) => set({ recipientName: e.target.value })} autoComplete="off" /></label>
+              <div>
+                <label htmlFor="gift-recipient" className={labelClass}>For (printed name, optional)</label>
+                <RecipientField value={form.recipientName} onChange={(recipientName) => set({ recipientName })} />
+              </div>
               <label>
                 <span className={labelClass}>Delivery</span>
                 <select className={field} value={form.delivery} onChange={(e) => set({ delivery: e.target.value })}>

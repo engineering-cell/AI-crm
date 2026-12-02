@@ -38,7 +38,6 @@ const navItems = [
   },
   { name: 'Leads', href: '/leads', iconSrc: '/figma/sidebar/leads.svg', iconSize: 20, labelStyle: 'regular' },
   { name: 'Customers', href: '/settings/users-roles/customers', iconSrc: '/figma/sidebar/customers.svg', iconSize: 20, labelStyle: 'regular' },
-  { name: 'Gifts', href: '/gift-certificates', iconSrc: '/figma/sidebar/gift.svg', iconSize: 20, labelStyle: 'regular' },
   {
     name: 'Calendar',
     href: '/calendar',
@@ -111,6 +110,7 @@ const navItems = [
       { name: 'Setup', href: '/settings/setup' },
       { name: 'Integrations', href: '/settings/integrations' },
       { name: 'Billing', href: '/settings/billing' },
+      { name: 'Gift Certificates', href: '/gift-certificates' },
       { name: 'Activity Log', href: '/settings/activity-log' },
     ],
   },
@@ -362,7 +362,7 @@ export default function Sidebar({ mobileOpen, setMobileOpen }) {
                 item.href === '/'
                   ? pathname === '/'
                   : item.name === 'Settings'
-                    ? pathname.startsWith('/settings')
+                    ? pathname.startsWith('/settings') || pathname.startsWith('/gift-certificates')
                     : item.href &&
                       (pathname === item.href || pathname.startsWith(`${item.href}/`))
 

@@ -53,7 +53,6 @@ import CustomerStatusHistory from "@/components/customers/CustomerStatusHistory"
 import CustomerInboxThread from "@/components/customers/CustomerInboxThread";
 import LoadingSpinner from "@/components/shared/LoadingSpinner";
 import LocationSelector from "@/components/shared/LocationSelector";
-import SendPaymentLinkMenu from "@/components/payments/SendPaymentLinkMenu";
 import AutopayControl from "@/components/payments/AutopayControl";
 import PayInstallmentDialog from "@/components/payments/PayInstallmentDialog";
 import PaymentDueCard from "@/components/payments/PaymentDueCard";
@@ -1195,7 +1194,6 @@ function PaymentSchedule({
   defaultOpen = false,
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  const { ready: cloverReady } = useCardProcessor(locationID || plan);
 
   // A flexible schedule's pending total can drift from the real outstanding
   // balance (a wallet credit, refund, or a payment collected outside the
@@ -1391,17 +1389,6 @@ function PaymentSchedule({
                               >
                                 Change Due Date
                               </Button>
-                              {cloverReady && customerID && (
-                                <SendPaymentLinkMenu
-                                  customerID={customerID}
-                                  target={{
-                                    kind: "installment",
-                                    paymentPlanID: plan._id,
-                                    installmentIndex: idx,
-                                  }}
-                                  onSent={onSent}
-                                />
-                              )}
                               <Button
                                 size="sm"
                                 className="h-7 px-2.5 text-[11px] bg-success hover:bg-success text-white"
@@ -2762,18 +2749,6 @@ function PackagesTab({ customerID, locationID }) {
                     </div>
                   ))}
                 </div>
-
-                {/* Chasing an outstanding balance is the moment this is wanted, so the
-                    action sits where the balance is read. */}
-                {outstanding > 0 && cloverReady && (
-                  <div className="mt-2 flex justify-end">
-                    <SendPaymentLinkMenu
-                      customerID={customerID}
-                      target={{ kind: "package", enrollmentID: enr._id }}
-                      onSent={load}
-                    />
-                  </div>
-                )}
 
                 {/* Payment plan / scheduled-flexible installment schedule */}
                 {plansMap[String(enr._id)] && (

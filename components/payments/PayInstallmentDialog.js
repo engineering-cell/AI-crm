@@ -24,7 +24,7 @@ import {
   closeCheckoutTab,
   CHECKOUT_TOAST,
 } from "@/lib/clover";
-import { PAYMENT_METHODS_WITH_SAVED_CARD } from "@/lib/paymentMethods";
+import { PAYMENT_METHODS_WITH_SAVED_CARD, SHARE_LINK_METHOD } from "@/lib/paymentMethods";
 import { dateInputToISO, todayDateInput } from "@/lib/studioLocalDate";
 import { SHORTFALL_METHODS_WITH_TERMINAL } from "@/lib/paymentMethods";
 import WalletShortfallField, {
@@ -34,7 +34,7 @@ import TerminalDeviceField, { terminalTipPayload } from "@/components/payments/T
 import SavedCardField from "@/components/payments/SavedCardField";
 import CheckNumberField from "@/components/payments/CheckNumberField";
 import PaymentMethodPicker from "@/components/payments/PaymentMethodPicker";
-import SendPaymentLinkMenu from "@/components/payments/SendPaymentLinkMenu";
+import { SendLinkChannelPicker, sendPaymentLink } from "@/components/payments/SendPaymentLinkMenu";
 import { fetchWalletBalance } from "@/lib/wallet";
 import { useToast } from "@/components/ui/toast";
 
@@ -67,6 +67,7 @@ export default function PayInstallmentDialog({
   const [deviceID, setDeviceID] = useState("");
   const [savedCardID, setSavedCardID] = useState("");
   const [checkNumber, setCheckNumber] = useState("");
+  const [linkChannel, setLinkChannel] = useState("email");
   const [saving, setSaving] = useState(false);
   const toast = useToast();
   const { ready: cloverReady, provider } = useCardProcessor(locationID || plan);
@@ -104,6 +105,17 @@ export default function PayInstallmentDialog({
   const payWithSavedCard = paymentFields.method === "saved_card";
   const savedCardNotSelected = payWithSavedCard && !savedCardID;
   const payWithCheque = paymentFields.method === "cheque";
+  // "Share Link" records nothing: it sends the customer a link to pay the amount typed
+  // above, the same option as Pay Now on a balance.
+  const customerID = plan?.customerID?._id ?? plan?.customerID;
+  const canSendLink = Boolean(cloverReady && customerID);
+  const isLink = method === SHARE_LINK_METHOD.value;
+  const methods = canSendLink
+    ? [...PAYMENT_METHODS_WITH_SAVED_CARD, SHARE_LINK_METHOD]
+    : PAYMENT_METHODS_WITH_SAVED_CARD;
+  // A link is for this installment, so it can ask for less than it, never more.
+  const linkOverInstallment =
+    isLink && installment && Number(amount) > Number(Number(installment.amount).toFixed(2));
 
   useEffect(() => {
     if (installment) setAmount(Number(installment.amount).toFixed(2));
@@ -121,7 +133,82 @@ export default function PayInstallmentDialog({
     return num;
   }
 
+  // A flexible schedule promises the full balance gets collected. If this installment is
+  // paid (or linked) for less than its scheduled amount, the shortfall moves onto the
+  // other pending installments, or into a new one. Returns false if that failed.
+  async function rescheduleShortfall(num) {
+    const shortfall = Number((installment.amount - num).toFixed(2));
+    if (billingType !== "flexible" || shortfall <= 0.01 || rescheduledRef.current) return true;
+    const otherPending = plan.installments
+      .map((i, idx) => ({ ...i, idx }))
+      .filter((i) => i.idx !== installmentIndex && i.status === "pending");
+    let ok;
+    if (otherPending.length > 0) {
+      const base = Math.floor((shortfall / otherPending.length) * 100) / 100;
+      const results = await Promise.all(
+        otherPending.map((i, i2) => {
+          const bump =
+            i2 === otherPending.length - 1
+              ? Number((shortfall - base * (otherPending.length - 1)).toFixed(2))
+              : base;
+          return api.patch(`/api/payment-plan/${plan._id}/installment/${i.idx}/due-date`, {
+            dueDate: new Date(i.dueDate).toISOString().slice(0, 10),
+            amount: Number((Number(i.amount) + bump).toFixed(2)),
+          });
+        }),
+      );
+      ok = results.every((r) => r.success);
+    } else {
+      const addRes = await api.post(`/api/payment-plan/${plan._id}/installment`, {
+        dueDate: new Date(installment.dueDate).toISOString().slice(0, 10),
+        amount: shortfall,
+      });
+      ok = addRes.success;
+    }
+    if (ok) rescheduledRef.current = true;
+    return ok;
+  }
+
+  // The link asks for this installment's amount, so a smaller amount first becomes the
+  // installment's amount (its shortfall moved to the rest of the schedule, as when paying).
+  async function sendInstallmentLink() {
+    const num = validatedAmount();
+    if (num === null || !canSendLink || linkOverInstallment) return;
+    setSaving(true);
+    const shortfall = Number((installment.amount - num).toFixed(2));
+    if (shortfall > 0.01) {
+      const moved = await rescheduleShortfall(num);
+      const resized =
+        moved &&
+        (
+          await api.patch(`/api/payment-plan/${plan._id}/installment/${installmentIndex}/due-date`, {
+            dueDate: new Date(installment.dueDate).toISOString().slice(0, 10),
+            amount: num,
+          })
+        ).success;
+      if (!resized) {
+        setSaving(false);
+        toast.error("Couldn't reschedule the remaining balance — no link sent.");
+        return;
+      }
+    }
+    const sent = await sendPaymentLink({
+      customerID,
+      target: { kind: "installment", paymentPlanID: plan._id, installmentIndex },
+      channel: linkChannel,
+    });
+    setSaving(false);
+    if (sent) {
+      onSuccess();
+      onClose();
+    } else if (shortfall > 0.01) {
+      // The schedule was already split; refresh so it shows, and the link can be resent.
+      onSuccess();
+    }
+  }
+
   async function submitPayment() {
+    if (isLink) return sendInstallmentLink();
     const num = validatedAmount();
     if (num === null) return;
     if (payWithTerminal && !deviceID) return;
@@ -140,40 +227,11 @@ export default function PayInstallmentDialog({
     // pay-installment call also sidesteps ever asking the backend to add a
     // new installment to a plan it already considers fully paid/completed.
     const shortfall = Number((installment.amount - num).toFixed(2));
-    if (billingType === "flexible" && shortfall > 0.01 && !rescheduledRef.current) {
-      const otherPending = plan.installments
-        .map((i, idx) => ({ ...i, idx }))
-        .filter((i) => i.idx !== installmentIndex && i.status === "pending");
-      let rescheduleOk;
-      if (otherPending.length > 0) {
-        const base = Math.floor((shortfall / otherPending.length) * 100) / 100;
-        const results = await Promise.all(
-          otherPending.map((i, i2) => {
-            const bump =
-              i2 === otherPending.length - 1
-                ? Number((shortfall - base * (otherPending.length - 1)).toFixed(2))
-                : base;
-            return api.patch(`/api/payment-plan/${plan._id}/installment/${i.idx}/due-date`, {
-              dueDate: new Date(i.dueDate).toISOString().slice(0, 10),
-              amount: Number((Number(i.amount) + bump).toFixed(2)),
-            });
-          }),
-        );
-        rescheduleOk = results.every((r) => r.success);
-      } else {
-        const addRes = await api.post(`/api/payment-plan/${plan._id}/installment`, {
-          dueDate: new Date(installment.dueDate).toISOString().slice(0, 10),
-          amount: shortfall,
-        });
-        rescheduleOk = addRes.success;
-      }
-      if (!rescheduleOk) {
-        closeCheckoutTab(checkoutTab);
-        setSaving(false);
-        toast.error("Couldn't reschedule the remaining balance — payment not recorded.");
-        return;
-      }
-      rescheduledRef.current = true;
+    if (!(await rescheduleShortfall(num))) {
+      closeCheckoutTab(checkoutTab);
+      setSaving(false);
+      toast.error("Couldn't reschedule the remaining balance — payment not recorded.");
+      return;
     }
 
     const res = await api.post(
@@ -303,9 +361,21 @@ export default function PayInstallmentDialog({
           </FormField>
 
           <FormField label="Payment method" required>
-            <PaymentMethodPicker methods={PAYMENT_METHODS_WITH_SAVED_CARD} value={method} onChange={setMethod} />
+            <PaymentMethodPicker methods={methods} value={method} onChange={setMethod} />
           </FormField>
 
+          {isLink && (
+            <div className="space-y-1.5">
+              <SendLinkChannelPicker value={linkChannel} onChange={setLinkChannel} />
+              <p className={`text-[11px] ${linkOverInstallment ? "text-destructive" : "text-muted-foreground"}`}>
+                {linkOverInstallment
+                  ? `A link can't ask for more than this payment's $${Number(installment.amount).toFixed(2)}.`
+                  : "Nothing is recorded until they pay from the link."}
+              </p>
+            </div>
+          )}
+
+          {!isLink && (
           <FormField label="Payment date" required>
             <div className="relative">
               <CalendarDays className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -317,6 +387,7 @@ export default function PayInstallmentDialog({
               />
             </div>
           </FormField>
+          )}
 
           <TerminalDeviceField
             method={paymentFields.method}
@@ -354,23 +425,20 @@ export default function PayInstallmentDialog({
               ACH needs Stripe — connect it in Settings → Integrations.
             </p>
           )}
-          {payWithACH && plan?.customerID && (
+          {payWithACH && canSendLink && (
             <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2">
               <p className="text-[11px] text-foreground">
                 Bank transfer redirects off-screen — send a link instead and let the customer pay from their phone.
               </p>
-              <SendPaymentLinkMenu
-                customerID={plan.customerID?._id ?? plan.customerID}
-                target={{
-                  kind: "installment",
-                  paymentPlanID: plan._id,
-                  installmentIndex,
-                }}
-                onSent={() => {
-                  onSuccess();
-                  onClose();
-                }}
-              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 shrink-0 px-2 text-[11px]"
+                onClick={() => setMethod(SHARE_LINK_METHOD.value)}
+              >
+                Share link
+              </Button>
             </div>
           )}
 
@@ -378,7 +446,7 @@ export default function PayInstallmentDialog({
             <Button type="button" variant="outline" size="sm" onClick={onClose}>
               Cancel
             </Button>
-            {amountEditable && (
+            {amountEditable && !isLink && (
               <Button
                 type="button"
                 variant="outline"
@@ -392,10 +460,12 @@ export default function PayInstallmentDialog({
             <Button
               type="submit"
               size="sm"
-              disabled={saving || cloverNotConnected || achNotAvailable || terminalNotSelected || savedCardNotSelected}
+              disabled={saving || linkOverInstallment || cloverNotConnected || achNotAvailable || terminalNotSelected || savedCardNotSelected}
               className="bg-success hover:bg-success text-white shadow-sm"
             >
-              {saving
+              {isLink
+                ? saving ? "Sending…" : "Send link"
+                : saving
                 ? payWithTerminal
                   ? "Waiting for terminal…"
                   : "Recording…"

@@ -12,6 +12,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from '@/components/ui/dialog'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
+import { ALL_CUSTOMERS_URL } from '@/lib/picker-lists'
 import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem,
 } from '@/components/ui/dropdown-menu'
@@ -679,7 +680,7 @@ export function CreateEventPurchaseDialog({ open, onClose, onCreated, initialCus
       api.get('/api/product?limit=200&isActive=true'),
       api.get('/api/event-type?limit=200&isActive=true'),
       api.get('/api/purchase-template?limit=200&isActive=true'),
-      api.get('/api/customer?limit=500'),
+      api.get(ALL_CUSTOMERS_URL),
       api.get('/api/teacher?limit=200&status=active'),
     ]).then(([p, e, t, c, tch]) => {
       if (p.success) setProducts(Array.isArray(p.data) ? p.data : [])

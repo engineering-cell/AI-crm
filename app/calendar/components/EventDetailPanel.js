@@ -12,6 +12,7 @@ import {
   Users,
 } from "lucide-react";
 import api from "@/lib/api";
+import { ALL_CUSTOMERS_URL, ALL_ENROLLMENTS_URL, getShared } from "@/lib/picker-lists";
 import { hasPermission } from "@/lib/permissions";
 import { studioWallTimeToUtcISO, utcToStudioWallTime } from "@/lib/studio-time";
 import { formatStudioDate, formatStudioTime } from "@/lib/studioLocalDate";
@@ -386,12 +387,21 @@ function GroupStudentRoster({
   };
 
   // Fetch the event's current customerIDs then resolve each to a full customer object
-  const fetchEnrolled = async () => {
+  const readEnrolled = async () => {
     const evRes = await api.get(`/api/calendar/${eventId}`);
-    if (!evRes.success) return;
+    if (!evRes.success) return { evRes, results: [] };
     const customerIds = (evRes.data?.customerIDs || [])
       .map((c) => (typeof c === "object" ? String(c._id) : String(c)))
       .filter(Boolean);
+    const results = await Promise.all(
+      customerIds.map((id) => api.get(`/api/customer/${id}`)),
+    );
+    return { evRes, results };
+  };
+
+  const fetchEnrolled = async (reading = readEnrolled()) => {
+    const { evRes, results } = await reading;
+    if (!evRes.success) return;
     const persistedMemberIds = (evRes.data?.memberIDs || []).map((m) =>
       String(m?._id ?? m),
     );
@@ -445,14 +455,6 @@ function GroupStudentRoster({
         ),
       ),
     );
-    if (customerIds.length === 0) {
-      setEnrolled([]);
-      setEnrolledMemberMap({});
-      return;
-    }
-    const results = await Promise.all(
-      customerIds.map((id) => api.get(`/api/customer/${id}`)),
-    );
     const customers = results.filter((r) => r.success).map((r) => r.data);
     setEnrolled(customers);
     // Seed the per-customer member map from persisted memberIDs so existing
@@ -471,8 +473,8 @@ function GroupStudentRoster({
   const loadRosterData = async () => {
     const [customersRes, pkgRes, servicesRes, membershipRes] =
       await Promise.all([
-        api.get("/api/customer?limit=500"),
-        api.get("/api/customer-package?limit=500"),
+        api.get(ALL_CUSTOMERS_URL),
+        api.get(ALL_ENROLLMENTS_URL),
         api.get("/api/calendar-service?limit=200"),
         api.get("/api/customer-membership?status=active&limit=500"),
       ]);
@@ -555,8 +557,10 @@ function GroupStudentRoster({
   useEffect(() => {
     async function load() {
       setLoadingRoster(true);
+      // Requested together, applied in this order: the event's own charges decide "N left".
+      const reading = readEnrolled();
       await loadRosterData();
-      await fetchEnrolled();
+      await fetchEnrolled(reading);
       setLoadingRoster(false);
     }
     load();
@@ -1512,6 +1516,7 @@ function GroupStudentRoster({
 export default function EventDetailPanel({
   event,
   open,
+  preload = false,
   onClose,
   onUpdated,
   onDeleted,
@@ -1701,11 +1706,14 @@ export default function EventDetailPanel({
 
   const setField = (key, val) => setForm((prev) => ({ ...prev, [key]: val }));
 
+  // Only the edit form needs these, so they wait for the calendar's own events.
+  const shouldLoadOptions = open || preload;
   useEffect(() => {
+    if (!shouldLoadOptions) return;
     async function loadOptions() {
       const [teachersRes, customersRes] = await Promise.all([
-        api.get("/api/teacher?limit=200&status=active"),
-        api.get("/api/customer?limit=200"),
+        getShared("/api/teacher?limit=200&status=active"),
+        getShared(ALL_CUSTOMERS_URL),
       ]);
       if (teachersRes.success && Array.isArray(teachersRes.data)) {
         setTeacherOptions(
@@ -1729,11 +1737,12 @@ export default function EventDetailPanel({
       }
     }
     loadOptions();
-  }, []);
+  }, [shouldLoadOptions]);
 
   useEffect(() => {
     async function loadDetails() {
-      const customerIds = (event.customerIDs || [])
+      // A group class shows its students in GroupStudentRoster, which loads them itself.
+      const customerIds = (isGroupClass ? [] : event.customerIDs || [])
         .map((c) => (typeof c === "object" ? c._id : c))
         .filter(Boolean);
       const teacherId = event.teacherID?._id ?? event.teacherID ?? null;
@@ -2003,6 +2012,7 @@ export default function EventDetailPanel({
             <MiniStudentPanel
               customerId={selectedStudentId}
               customerName={selectedStudentName}
+              initialCustomer={customerDetails.find((c) => String(c._id) === String(selectedStudentId))}
               studioTz={studioTz}
               onBack={() => {
                 setSelectedStudentId(null);

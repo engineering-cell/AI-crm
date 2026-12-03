@@ -38,6 +38,17 @@ function fmtDate(iso) {
   return formatDate(iso) || '—'
 }
 
+// The same buckets as Enrollments. A frozen membership is still running; "completed" is
+// one whose sessions are all used up.
+const STATUS_BUCKETS = {
+  active: ['active', 'frozen'],
+  completed: ['exhausted'],
+  expired: ['expired'],
+  cancelled: ['cancelled'],
+}
+
+const selectClass = 'h-8 rounded-lg border border-border bg-background pl-3 pr-8 text-[12px] font-medium text-foreground outline-none focus:border-primary appearance-none cursor-pointer'
+
 export default function CustomerMembershipsTab({ customerID, locationID }) {
   // Lesson times are UTC instants — render them in the studio's zone, never the browser's.
   const studioTz = useStudioTimezone()
@@ -53,6 +64,8 @@ export default function CustomerMembershipsTab({ customerID, locationID }) {
   const [freezing, setFreezing] = useState(false)
   const [calendarEvents, setCalendarEvents] = useState([])
   const [expandedServices, setExpandedServices] = useState(new Set())
+  const [statusFilter, setStatusFilter] = useState('active')
+  const [selectedId, setSelectedId] = useState(null)
 
   function toggleService(key) {
     setExpandedServices((prev) => {
@@ -149,6 +162,11 @@ export default function CustomerMembershipsTab({ customerID, locationID }) {
     return <div className="flex items-center justify-center h-64"><GlobalLoader variant="center" size="md" text="Loading memberships…" /></div>
   }
 
+  // Rows arrive newest first, so the newest of the bucket is shown until another is picked.
+  const filtered = memberships.filter((m) => STATUS_BUCKETS[statusFilter].includes(m.status))
+  const selected = filtered.find((m) => String(m._id) === selectedId) ?? filtered[0] ?? null
+  const isActiveTab = statusFilter === 'active'
+
   return (
     <div className="py-6">
       <div className="flex items-center justify-between mb-4">
@@ -156,26 +174,69 @@ export default function CustomerMembershipsTab({ customerID, locationID }) {
           <h2 className="text-sm font-semibold text-foreground">Memberships</h2>
           <p className="text-[12px] text-muted-foreground">A customer can hold multiple memberships (not combinable with packages).</p>
         </div>
-        <Button
-          onClick={() => setAssignOpen(true)}
-          className="h-9 px-4 rounded-lg bg-brand hover:bg-brand-dark text-brand-foreground text-sm font-medium gap-2"
-        >
-          <Plus className="h-4 w-4" />
-          Assign Membership
-        </Button>
       </div>
 
-      {memberships.length === 0 ? (
+      <div className="flex items-center justify-between gap-3 mb-4">
+        <div className="flex items-center gap-2">
+          <div className="relative">
+            <select
+              aria-label="Membership status"
+              value={statusFilter}
+              onChange={(e) => { setStatusFilter(e.target.value); setSelectedId(null) }}
+              className={selectClass}
+            >
+              <option value="active">Active</option>
+              <option value="completed">Completed</option>
+              <option value="expired">Expired</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          </div>
+          {selected ? (
+            <div className="relative">
+              <select
+                aria-label="Membership"
+                value={String(selected._id)}
+                onChange={(e) => setSelectedId(e.target.value)}
+                className={selectClass}
+              >
+                {filtered.map((m) => (
+                  <option key={m._id} value={String(m._id)}>
+                    {m.membershipName}{m.purchaseDate ? ` — ${fmtDate(m.purchaseDate)}` : ''}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            </div>
+          ) : (
+            <p className="text-[13px] text-muted-foreground">0 memberships</p>
+          )}
+        </div>
+        {isActiveTab && (
+          <Button
+            onClick={() => setAssignOpen(true)}
+            className="h-9 px-4 rounded-lg bg-brand hover:bg-brand-dark text-brand-foreground text-sm font-medium gap-2"
+          >
+            <Plus className="h-4 w-4" />
+            Assign Membership
+          </Button>
+        )}
+      </div>
+
+      {!selected ? (
         <div className="py-16 text-center text-sm text-muted-foreground border border-dashed border-border rounded-xl">
-          No memberships yet. Click "Assign Membership" to add one.
+          {isActiveTab ? 'No active memberships. Click "Assign Membership" to add one.' : `No ${statusFilter} memberships.`}
         </div>
       ) : (
         <div className="space-y-4">
-          {memberships.map((m) => {
+          {[selected].map((m) => {
             const plan = plansMap[String(m._id)]
             const collected = Number(m.amountCollected ?? 0)
             const total = Number(m.totalPaid ?? 0)
-            const outstanding = Math.max(0, total - collected)
+            // A cancelled membership owes only what its cancellation recorded.
+            const outstanding = m.status === 'cancelled'
+              ? (m.cancelledValue != null ? Number(m.dueAmount ?? 0) : 0)
+              : Math.max(0, total - collected)
             // A balance no pending installment covers — a renewal, or a sale left unpaid.
             const scheduled = ['active', 'past_due'].includes(plan?.status) &&
               plan.installments.some((i) => i.status === 'pending' || i.status === 'payment_pending')
@@ -469,7 +530,7 @@ export default function CustomerMembershipsTab({ customerID, locationID }) {
               customerID={customerID}
               locationID={locationID}
               onCancel={() => setAssignOpen(false)}
-              onSuccess={() => { setAssignOpen(false); load() }}
+              onSuccess={() => { setAssignOpen(false); setSelectedId(null); load() }}
             />
           </div>
         </SheetContent>

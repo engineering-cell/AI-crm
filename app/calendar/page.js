@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, Suspense } from "react";
 import { createPortal } from "react-dom";
 import { useSearchParams } from "next/navigation";
-import FullCalendar from "@fullcalendar/react";
+import FullCalendar from "./components/BatchedFullCalendar";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import timeGridPlugin from "@fullcalendar/timegrid";
 import interactionPlugin from "@fullcalendar/interaction";
@@ -22,6 +22,7 @@ import { toStudioLocalDate, formatStudioDate, formatStudioTime, studioNow } from
 import { describeBooking, escapeHtml } from "@/lib/booking-info";
 import { deriveEffectiveStatus } from "@/lib/eventStatus";
 import { countLessons, isCountedEvent } from "@/lib/lesson-counts";
+import { loadCalendarEvents } from "@/lib/calendar-events";
 import { buildPackageSessionOrder, resolveEventPayment } from "@/lib/event-payment";
 import { getCurrentUserId, getEffectiveBranch } from "@/lib/auth";
 import { isOwnScope } from "@/lib/permissions";
@@ -3498,6 +3499,9 @@ function TeacherFilterDropdown({ instructors, value, onChange, compact = false, 
 }
 
 
+// Moving to another day reloads the events only if they are older than this.
+const REFRESH_ON_MOVE_MS = 30 * 1000;
+
 function CalendarPageInner() {
   const searchParams = useSearchParams();
   const calendarRef = useRef(null);
@@ -3516,6 +3520,10 @@ function CalendarPageInner() {
   const membershipCoverageRef = useRef(new Set()); // "customerID::serviceCode" for active memberships // appointmentId -> memberIds[]
   const paymentContextRef = useRef({}); // resolveEventPayment() context of the loaded events
   const allTeachersRef = useRef([]);
+  const rawEventsRef = useRef(null); // events as the API sent them, null until the first load
+  const latestRequestRef = useRef(0);
+  const lastLoadAtRef = useRef(0);
+  const [firstLoadDone, setFirstLoadDone] = useState(false);
   const studioTzRef = useRef(null); // IANA timezone for the active studio location
   const [studioTz, setStudioTz] = useState(null);
   const [allServices, setAllServices] = useState([]);
@@ -3604,79 +3612,59 @@ function CalendarPageInner() {
     return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00`;
   }, [customSlotMins]);
 
-  const rangeStart = useMemo(() => {
-    const monthStart = new Date(
-      focusDate.getFullYear(),
-      focusDate.getMonth(),
-      1,
-    );
-    return addDays(startOfWeekSunday(monthStart), -28);
-  }, [focusDate]);
+  // Keyed on the month, not the date: moving a day or a week inside the loaded window
+  // has everything it needs already.
+  const focusYear = focusDate.getFullYear();
+  const focusMonth = focusDate.getMonth();
+  const rangeStart = useMemo(
+    () => addDays(startOfWeekSunday(new Date(focusYear, focusMonth, 1)), -28),
+    [focusYear, focusMonth],
+  );
 
   const rangeEnd = useMemo(() => addDays(rangeStart, 120), [rangeStart]);
 
-  const fetchCalendarEvents = useCallback(async () => {
-    setIsLoadingEvents(true);
-    // The endpoint caps a response at `limit` events (oldest first). A busy studio has
-    // more than that in this window, so one request silently dropped the latest lessons.
-    // Paid/Unpaid and the "N left" counters are worked out from a student's whole
-    // lesson history, so a truncated list made them wrong (a paid lesson read "0 Paid").
-    // Keep fetching pages until everything in the window is loaded.
-    const PAGE_SIZE = 1000;
-    const MAX_PAGES = 20;
-    let result = null;
-    const loaded = [];
-    for (let page = 1; page <= MAX_PAGES; page += 1) {
-      const params = new URLSearchParams({
-        start: rangeStart.toISOString(),
-        end: rangeEnd.toISOString(),
-        limit: PAGE_SIZE,
-        page,
-      });
-      const res = await api.get(`/api/calendar?${params}`);
-      if (!res.success || !Array.isArray(res.data)) {
-        // A later page failing must not show a partial calendar as if it were complete.
-        result = res;
-        loaded.length = 0;
-        break;
-      }
-      result = res;
-      loaded.push(...res.data);
-      const total = Number(res.pagination?.total);
-      if (res.data.length < PAGE_SIZE || (Number.isFinite(total) && loaded.length >= total)) break;
+  // Build what the grid shows from the events already loaded. Teachers, memberships and
+  // the studio's timezone each load on their own, so this runs again when one arrives.
+  const placeEvents = useCallback(() => {
+    const data = rawEventsRef.current;
+    if (!data) return;
+    const derived = deriveInstructors(data);
+    // If active teachers have been fetched, use that as the source of truth
+    // and filter out any event-derived teachers who are no longer active
+    const activeTeachers = allTeachersRef.current;
+    let merged = derived;
+    if (activeTeachers.length > 0) {
+      // Keep only active teachers, using event-derived color/data where available
+      const derivedMap = new Map(derived.map((i) => [i.key, i]));
+      merged = activeTeachers.map((t) => derivedMap.get(t.key) ?? t);
     }
-    if (result?.success) result = { ...result, data: loaded };
-    if (result?.success && Array.isArray(result.data)) {
-      const derived = deriveInstructors(result.data);
-      // If active teachers have been fetched, use that as the source of truth
-      // and filter out any event-derived teachers who are no longer active
-      const activeTeachers = allTeachersRef.current;
-      let merged;
-      if (activeTeachers.length > 0) {
-        const activeIds = new Set(activeTeachers.map((t) => t.key));
-        // Keep only active teachers, using event-derived color/data where available
-        const derivedMap = new Map(derived.map((i) => [i.key, i]));
-        merged = activeTeachers.map((t) => derivedMap.get(t.key) ?? t);
-        // Also keep event-derived teachers not yet in allTeachersRef (race condition safety)
-        derived.forEach((d) => {
-          if (!activeIds.has(d.key)) return; // skip inactive
-          if (!merged.find((m) => m.key === d.key)) merged.push(d);
-        });
-      } else {
-        merged = derived;
-      }
-      const colorMap = buildColorMap(merged);
-      // The event panel judges each student against the same booking order the
-      // grid used, so the two never disagree about one lesson.
-      paymentContextRef.current = {
-        ...buildPackageSessionOrder(result.data),
-        membershipCoverageSet: membershipCoverageRef.current,
-      };
-      setEvents(transformAppointments(result.data, colorMap, memberSelectionsRef.current, membershipCoverageRef.current, studioTzRef.current));
-      setInstructors(merged.length > 0 ? merged : derived);
+    const colorMap = buildColorMap(merged);
+    // The event panel judges each student against the same booking order the
+    // grid used, so the two never disagree about one lesson.
+    paymentContextRef.current = {
+      ...buildPackageSessionOrder(data),
+      membershipCoverageSet: membershipCoverageRef.current,
+    };
+    setEvents(transformAppointments(data, colorMap, memberSelectionsRef.current, membershipCoverageRef.current, studioTzRef.current));
+    setInstructors(merged);
+  }, []);
+
+  const fetchCalendarEvents = useCallback(async () => {
+    const request = ++latestRequestRef.current;
+    lastLoadAtRef.current = Date.now();
+    setIsLoadingEvents(true);
+    const data = await loadCalendarEvents((url) => api.get(url), rangeStart, rangeEnd);
+    // A newer request is on its way; this one may be from before a change or another month.
+    if (request !== latestRequestRef.current) return;
+    if (data) {
+      rawEventsRef.current = data;
+      placeEvents();
+    } else {
+      lastLoadAtRef.current = 0;
     }
     setIsLoadingEvents(false);
-  }, [rangeStart, rangeEnd]);
+    setFirstLoadDone(true);
+  }, [rangeStart, rangeEnd, placeEvents]);
 
   // Drag a lesson onto another teacher's column: change only its teacher.
   // The server moves teacherID and the one-item teacherIDs together.
@@ -3703,11 +3691,15 @@ function CalendarPageInner() {
     fetchCalendarEvents();
   }, [fetchCalendarEvents]);
 
+  // Moving around the calendar also picks up what other people have booked meanwhile.
+  useEffect(() => {
+    if (Date.now() - lastLoadAtRef.current > REFRESH_ON_MOVE_MS) fetchCalendarEvents();
+  }, [focusDate]); // eslint-disable-line react-hooks/exhaustive-deps -- only when the date changes
+
   // Re-place events once studio TZ is known (first fetch often races ahead of TZ load).
   useEffect(() => {
-    if (!studioTz) return;
-    fetchCalendarEvents();
-  }, [studioTz]); // eslint-disable-line react-hooks/exhaustive-deps -- only when TZ arrives/changes
+    if (studioTz) placeEvents();
+  }, [studioTz, placeEvents]);
 
   useEffect(() => {
     api.get("/api/calendar-service?limit=200").then((res) => {
@@ -3724,6 +3716,7 @@ function CalendarPageInner() {
         });
       });
       membershipCoverageRef.current = set;
+      placeEvents();
     });
     // Active branch is sent via x-location-id; use THAT location's timezone so
     // Midtown (etc.) wall-clock times render correctly even when the browser is
@@ -3771,6 +3764,7 @@ function CalendarPageInner() {
           const prevMap = new Map(prev.map((i) => [i.key, i]));
           return visible.map((t) => prevMap.get(t.key) ?? t);
         });
+        placeEvents();
       }
     });
   }, []);
@@ -4256,7 +4250,6 @@ function CalendarPageInner() {
                     }}
                   >
                     <FullCalendar
-                      key={`fc-${viewMode}-${customSlotMins}-${snappedGridStartMins}-${visibleWindow.effectiveSlotMinStr}-${visibleWindow.effectiveSlotMaxStr}`}
                       ref={calendarRef}
                       plugins={[
                         dayGridPlugin,
@@ -4353,6 +4346,7 @@ function CalendarPageInner() {
 
               <AppointmentComposerPanel
                 open={isAppointmentPanelOpen}
+                preload={firstLoadDone}
                 studioTz={studioTz}
                 onClose={() => {
                   setIsAppointmentPanelOpen(false);
@@ -4371,6 +4365,7 @@ function CalendarPageInner() {
               />
               <EventDetailPanel
                 open={Boolean(selectedEvent) && !isAppointmentPanelOpen}
+                preload={firstLoadDone}
                 event={selectedEvent ?? {}}
                 paymentContext={paymentContextRef.current}
                 studioTz={studioTz}

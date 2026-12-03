@@ -127,6 +127,7 @@ function statusColor(status) {
 export default function MiniStudentPanel({
   customerId,
   customerName,
+  initialCustomer = null,
   onBack,
   inline = false,
   onPaymentSuccess,
@@ -135,8 +136,14 @@ export default function MiniStudentPanel({
   // Lesson times are UTC instants — render them in the studio's zone, never the browser's.
   const studioTz = useStudioTimezone(studioTzProp);
   const [activeTab, setActiveTab] = useState("appointments");
-  const [customer, setCustomer] = useState(null);
-  const [loadingCustomer, setLoadingCustomer] = useState(true);
+  // The lesson panel has usually loaded this student already: show that while it reloads.
+  const [customer, setCustomer] = useState(initialCustomer);
+  const [loadingCustomer, setLoadingCustomer] = useState(!initialCustomer);
+  // Tabs already loaded for this student. Going back to one shows what it had and
+  // refreshes it, rather than blanking it behind a spinner again.
+  const loadedTabsRef = useRef(new Set());
+  const firstVisit = (tab) => !loadedTabsRef.current.has(`${customerId}:${tab}`);
+  const markLoaded = (tab) => loadedTabsRef.current.add(`${customerId}:${tab}`);
 
   const [appointments, setAppointments] = useState([]);
   const [loadingAppts, setLoadingAppts] = useState(false);
@@ -209,7 +216,7 @@ export default function MiniStudentPanel({
 
   useEffect(() => {
     async function load() {
-      setLoadingCustomer(true);
+      if (String(initialCustomer?._id) !== String(customerId)) setLoadingCustomer(true);
       const result = await api.get(`/api/customer/${customerId}`);
       if (result.success) setCustomer(result.data);
       setLoadingCustomer(false);
@@ -220,10 +227,11 @@ export default function MiniStudentPanel({
   useEffect(() => {
     if (activeTab !== "appointments") return;
     async function load() {
-      setLoadingAppts(true);
+      if (firstVisit("appointments")) setLoadingAppts(true);
       const result = await api.get(`/api/calendar/customer/${customerId}`);
       if (result.success && Array.isArray(result.data))
         setAppointments(result.data);
+      markLoaded("appointments");
       setLoadingAppts(false);
     }
     load();
@@ -261,7 +269,7 @@ export default function MiniStudentPanel({
   useEffect(() => {
     if (activeTab !== "enrollments") return;
     async function load() {
-      setLoadingEnrollments(true);
+      if (firstVisit("enrollments")) setLoadingEnrollments(true);
       const [enrResult, catalogResult] = await Promise.all([
         api.get(`/api/enrollment?customerID=${customerId}&limit=500`),
         api.get("/api/package?limit=200&isActive=true"),
@@ -270,6 +278,7 @@ export default function MiniStudentPanel({
         setEnrollments(enrResult.data);
       if (catalogResult.success && Array.isArray(catalogResult.data))
         setCatalogPackages(catalogResult.data);
+      markLoaded("enrollments");
       setLoadingEnrollments(false);
     }
     load();
@@ -286,7 +295,7 @@ export default function MiniStudentPanel({
   useEffect(() => {
     if (activeTab !== "purchases") return;
     async function load() {
-      setLoadingPurchases(true);
+      if (firstVisit("purchases")) setLoadingPurchases(true);
       const [pRes, planRes] = await Promise.all([
         api.get(`/api/purchase?customerID=${customerId}&limit=50`),
         api.get(`/api/payment-plan/customer/${customerId}`),
@@ -294,6 +303,7 @@ export default function MiniStudentPanel({
       if (pRes.success && Array.isArray(pRes.data)) setPurchases(pRes.data);
       if (planRes.success && Array.isArray(planRes.data))
         setPurchasePlans(planRes.data);
+      markLoaded("purchases");
       setLoadingPurchases(false);
     }
     load();
@@ -641,7 +651,7 @@ export default function MiniStudentPanel({
   useEffect(() => {
     if (activeTab !== "payments") return;
     async function load() {
-      setLoadingPayments(true);
+      if (firstVisit("payments")) setLoadingPayments(true);
       const [calResult, enrResult, planResult, payResult, purchResult] =
         await Promise.all([
           api.get(`/api/calendar/customer/${customerId}`),
@@ -862,6 +872,7 @@ export default function MiniStudentPanel({
 
       upcoming.sort((a, b) => a.sortDate - b.sortDate);
       setUpcomingPayments(upcoming);
+      markLoaded("payments");
       setLoadingPayments(false);
     }
     load();

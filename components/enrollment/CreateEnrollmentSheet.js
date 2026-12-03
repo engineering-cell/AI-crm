@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
+import { ALL_CUSTOMERS_URL } from '@/lib/picker-lists'
 import SearchableSelect from '@/components/ui/searchable-select'
 import NewEnrollmentPackageInline, { enrollmentLinkTarget } from '@/app/calendar/components/NewEnrollmentPackageInline'
 import AssignMembershipForm from '@/components/membership/AssignMembershipForm'
@@ -73,7 +74,7 @@ export default function CreateEnrollmentSheet({
         api.get('/api/package?limit=200'),
       ]
       if (!fixedCustomerID) {
-        requests.splice(1, 0, api.get('/api/customer?limit=200'))
+        requests.splice(1, 0, api.get(ALL_CUSTOMERS_URL))
       }
 
       const results = await Promise.all(requests)

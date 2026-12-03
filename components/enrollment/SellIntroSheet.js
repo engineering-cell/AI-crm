@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { ExternalLink, Link2, Loader2 } from 'lucide-react'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
+import { ALL_CUSTOMERS_URL } from '@/lib/picker-lists'
 import SearchableSelect from '@/components/ui/searchable-select'
 import PaymentMethodPicker from '@/components/payments/PaymentMethodPicker'
 import TerminalDeviceField, { terminalTipPayload } from '@/components/payments/TerminalDeviceField'
@@ -248,7 +249,7 @@ export default function SellIntroSheet({ open, onClose, onSuccess }) {
       const [leadsRes, customersRes, introsRes, teachersRes, locationsRes, sessionsRes, lessonsRes, schedulesRes] =
         await Promise.all([
         api.get('/api/lead?limit=200&page=1'),
-        api.get('/api/customer?limit=200&page=1'),
+        api.get(ALL_CUSTOMERS_URL),
         api.get('/api/calendar-service?type=intro&limit=200'),
         api.get('/api/teacher?limit=200&status=active'),
         api.get('/api/location?limit=50'),

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { Gift, Plus, ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { ALL_CUSTOMERS_URL } from '@/lib/picker-lists'
 import api from '@/lib/api'
 import { formatDate, formatMoney } from './billingData'
 import LoadingSpinner from '@/components/shared/LoadingSpinner'
@@ -36,7 +37,7 @@ function RecordTipDialog({ open, onClose, onSuccess }) {
     if (!open) return
     Promise.all([
       api.get('/api/teacher?limit=200&status=active'),
-      api.get('/api/customer?limit=200'),
+      api.get(ALL_CUSTOMERS_URL),
     ]).then(([tRes, cRes]) => {
       if (tRes.success) setTeachers(tRes.data || [])
       if (cRes.success) setCustomers(cRes.data || [])

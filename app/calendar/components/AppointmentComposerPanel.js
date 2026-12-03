@@ -14,6 +14,7 @@ import {
   Users,
 } from "lucide-react";
 import api from "@/lib/api";
+import { ALL_CUSTOMERS_URL, ALL_ENROLLMENTS_URL, getShared } from "@/lib/picker-lists";
 import { toast } from "@/components/ui/toast";
 import { turnOnAutopay } from "@/components/payments/AutopayOption";
 import { getEffectiveBranch } from "@/lib/auth";
@@ -2359,6 +2360,7 @@ function ToDoFields({
 
 export default function AppointmentComposerPanel({
   open,
+  preload = false,
   onClose,
   onCreated,
   initialDate,
@@ -2451,17 +2453,21 @@ export default function AppointmentComposerPanel({
     setError(null);
   };
 
+  // The calendar's own events load first; these lists follow, or load at once if the form
+  // is opened before that.
+  const shouldLoad = open || preload;
   useEffect(() => {
+    if (!shouldLoad) return;
     async function load() {
       try {
         const [usersRes, customersRes, lessonsRes, packagesRes, servicesRes, customerPkgRes, todosRes, locationsRes] =
           await Promise.all([
             api.get("/api/teacher?limit=200&status=active"),
-            api.get("/api/customer?limit=200"),
+            getShared(ALL_CUSTOMERS_URL),
             api.get("/api/lesson?limit=200"),
             api.get("/api/package?limit=200"),
             api.get("/api/calendar-service?limit=200"),
-            api.get("/api/customer-package?limit=500"),
+            api.get(ALL_ENROLLMENTS_URL),
             api.get("/api/todo?limit=200&isActive=true"),
             api.get("/api/location?limit=50"),
           ]);
@@ -2544,7 +2550,7 @@ export default function AppointmentComposerPanel({
       }
     }
     load();
-  }, []);
+  }, [shouldLoad]);
 
   // Load enrollments when customer is selected (Appointment tab)
   useEffect(() => {

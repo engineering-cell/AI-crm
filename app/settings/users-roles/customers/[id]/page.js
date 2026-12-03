@@ -7804,7 +7804,7 @@ function SectionIndex({ section, summary, onOpen, customerID }) {
   // Live counts so the index says something useful before you click into it.
   const stateFor = (viewId) => {
     const activeMemberships = summary.memberships.filter(
-      (m) => m.status !== "cancelled" && m.status !== "expired",
+      (m) => m.status === "active" || m.status === "frozen",
     );
     const upcoming = summary.events.filter(
       (ev) =>

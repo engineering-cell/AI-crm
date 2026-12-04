@@ -57,6 +57,7 @@ import AutopayControl from "@/components/payments/AutopayControl";
 import PayInstallmentDialog from "@/components/payments/PayInstallmentDialog";
 import PaymentDueCard from "@/components/payments/PaymentDueCard";
 import api from "@/lib/api";
+import CancelLessonDialog from "@/components/calendar/CancelLessonDialog";
 import { saleNotes } from "@/lib/saleNotes";
 import { hasPermission } from "@/lib/permissions";
 import { deriveEffectiveStatus } from "@/lib/eventStatus";
@@ -6113,12 +6114,13 @@ function IntroStatusStep({ done, active, label, sub }) {
   );
 }
 
-function IntroTab({ customer }) {
+function IntroTab({ customer, onUpdated }) {
   const toast = useToast();
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [loading, setLoading] = useState(true);
   const [cancelling, setCancelling] = useState(false);
+  const [lessonToCancel, setLessonToCancel] = useState(null);
   const [editingPurchase, setEditingPurchase] = useState(false);
   const [savingPurchase, setSavingPurchase] = useState(false);
   // Cancel the intro purchase itself (not just its lesson).
@@ -6156,22 +6158,24 @@ function IntroTab({ customer }) {
     load();
   }, [load]);
 
-  async function handleCancel(eventId) {
-    const rawId = eventId && typeof eventId === "string" ? eventId : null;
-    const targetId = rawId || data?.upcoming?._id;
+  // No charge applies, and they can rebook free since they already paid.
+  async function handleCancel(details) {
+    const targetId = lessonToCancel?._id;
     if (!targetId || cancelling) return;
-    if (
-      !confirm(
-        "Cancel this trial lesson? No charge will apply. They can rebook free since they already paid.",
-      )
-    )
-      return;
     setCancelling(true);
     try {
-      const res = await api.delete(`/api/calendar/${targetId}`);
+      const res = await api.delete(`/api/calendar/${targetId}`, { body: JSON.stringify(details) });
       if (res.success) {
+        setLessonToCancel(null);
         toast.success("Trial lesson cancelled.");
+        const teacherText = res.data?.cancellation?.teacherText;
+        if (teacherText?.status === "sent") toast.success("Teacher texted.");
+        else if (teacherText?.status === "failed") {
+          toast.error({ title: "Lesson cancelled, but the teacher wasn't texted", message: teacherText.error });
+        }
         await load();
+        // The cancellation added a note to the student, so the rest of the page is out of date.
+        onUpdated?.();
       } else {
         toast.error(res.error || "Failed to cancel.");
       }
@@ -6834,7 +6838,7 @@ function IntroTab({ customer }) {
                 size="sm"
                 variant="outline"
                 className="text-destructive border-destructive/30 hover:bg-destructive/10"
-                onClick={() => handleCancel()}
+                onClick={() => setLessonToCancel(upcoming)}
                 disabled={cancelling}
               >
                 <CalendarX className="h-3.5 w-3.5 mr-1.5" />
@@ -6923,6 +6927,19 @@ function IntroTab({ customer }) {
             purchase and lesson details will show up here.
           </p>
         </div>
+      )}
+
+      {lessonToCancel && (
+        <CancelLessonDialog
+          status="cancelled_no_charge"
+          lesson={lessonToCancel}
+          studentNames={customer.name}
+          teacherName={lessonToCancel.teacherID?.name}
+          studioTz={studioTimezone}
+          busy={cancelling}
+          onClose={() => setLessonToCancel(null)}
+          onConfirm={handleCancel}
+        />
       )}
     </div>
   );
@@ -8718,7 +8735,7 @@ export default function CustomerDetailPage() {
     profile: () => (
       <ProfileTab customer={customer} locations={locations} onUpdated={load} />
     ),
-    intro: () => <IntroTab customer={customer} />,
+    intro: () => <IntroTab customer={customer} onUpdated={load} />,
     "active-enrollments": () => (
       <EnrollmentsTab
         customerID={customer._id}

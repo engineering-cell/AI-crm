@@ -8455,6 +8455,51 @@ function OverviewSection({ customer, locations, summary, onOpen, onUpdated }) {
             )}
           </section>
 
+          <Panel title="Teachers">
+            {customer?.primaryTeacher ? (
+              <div className="space-y-3">
+                <div className="min-w-0">
+                  <p className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                    Primary teacher
+                  </p>
+                  <p className="mt-0.5 truncate text-[13px] font-medium text-foreground">
+                    {customer.primaryTeacher?.name || "—"}
+                  </p>
+                  {customer.primaryTeacher?.lessonCount != null && (
+                    <p className="text-[11px] text-muted-foreground">
+                      {customer.primaryTeacher.lessonCount} private lesson
+                      {customer.primaryTeacher.lessonCount === 1 ? "" : "s"}
+                    </p>
+                  )}
+                </div>
+                <div className="min-w-0 border-t border-border pt-3">
+                  <p className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                    Secondary teacher
+                  </p>
+                  {customer?.secondaryTeacher ? (
+                    <>
+                      <p className="mt-0.5 truncate text-[13px] font-medium text-foreground">
+                        {customer.secondaryTeacher?.name || "—"}
+                      </p>
+                      {customer.secondaryTeacher?.lessonCount != null && (
+                        <p className="text-[11px] text-muted-foreground">
+                          {customer.secondaryTeacher.lessonCount} private lesson
+                          {customer.secondaryTeacher.lessonCount === 1 ? "" : "s"}
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="mt-0.5 text-[13px] text-muted-foreground">—</p>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <p className="text-[12px] text-muted-foreground">
+                No private lessons yet
+              </p>
+            )}
+          </Panel>
+
           <Panel
             title="Members"
             subtitle="People connected to this account"

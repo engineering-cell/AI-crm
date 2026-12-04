@@ -26,7 +26,9 @@ import MiniStudentPanel from "./MiniStudentPanel";
 import ConflictPrompt from "./ConflictPrompt";
 import { roundSessions } from "@/lib/utils";
 import { resolveEventPayment, isNoChargeOutcome } from "@/lib/event-payment";
-import { describeBooking } from "@/lib/booking-info";
+import { describeBooking, describeCancellation } from "@/lib/booking-info";
+import CancelLessonDialog, { isCancellationStatus } from "@/components/calendar/CancelLessonDialog";
+import { useToast } from "@/components/ui/toast";
 import CreateEnrollmentSheet from "@/components/enrollment/CreateEnrollmentSheet";
 import GroupClassDrawer from "@/app/calendar/group-classes/components/GroupClassDrawer";
 
@@ -1530,8 +1532,17 @@ export default function EventDetailPanel({
   const [isDeleting, setIsDeleting] = useState(false);
   const [error, setError] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // The cancel / no-show waiting on a reason. `fromEdit` means it came from the edit form.
+  const [cancelPrompt, setCancelPrompt] = useState(null);
+  const toast = useToast();
+  useEffect(() => {
+    setCancelPrompt(null);
+    // A delete choice made on one lesson must never carry over to the next.
+    setConfirmDelete(false);
+    setDeleteScope("this");
+  }, [open, event?._id]);
   const [updateScope, setUpdateScope] = useState("this"); // 'this' | 'all'
-  const [deleteScope, setDeleteScope] = useState("this"); // 'this' | 'all'
+  const [deleteScope, setDeleteScope] = useState("this"); // 'this' | 'all' | 'upcoming'
   const [selectedStudentId, setSelectedStudentId] = useState(null);
   const [selectedStudentName, setSelectedStudentName] = useState("");
   // Unallocated-lesson flow: `allocating` opens the package picker,
@@ -1581,6 +1592,16 @@ export default function EventDetailPanel({
     ? new Date(event.startDateTime).toLocaleDateString("en-CA", studioTz ? { timeZone: studioTz } : undefined)
     : null;
   const todayDate = new Date().toLocaleDateString("en-CA");
+  // Where "this and all upcoming" starts, in studio dates. A session moved to a later
+  // day still belongs to its original slot, so the earlier of the two dates covers it.
+  const upcomingFrom =
+    classSchedule && new Date(event.startDateTime) > new Date()
+      ? [event.scheduleDate, utcToStudioWallTime(event.startDateTime, studioTz).date].filter(Boolean).sort()[0]
+      : null;
+  const canDeleteUpcoming =
+    Boolean(upcomingFrom) &&
+    upcomingFrom >= utcToStudioWallTime(new Date().toISOString(), studioTz).date &&
+    hasPermission("calendar", "lessons", "delete");
   const scheduleLink = classSchedule && (
     <p className="text-[11px] text-muted-foreground">
       Part of a weekly schedule — edits here change this session only.{" "}
@@ -1701,7 +1722,10 @@ export default function EventDetailPanel({
   }, [event._id]);
 
   useEffect(() => {
-    if (isEditing) setForm(buildFormFromEvent(event));
+    if (!isEditing) return;
+    setForm(buildFormFromEvent(event));
+    // Each edit starts on this lesson only; "All in series" is chosen deliberately.
+    setUpdateScope("this");
   }, [isEditing]);
 
   const setField = (key, val) => setForm((prev) => ({ ...prev, [key]: val }));
@@ -1762,7 +1786,17 @@ export default function EventDetailPanel({
     loadDetails();
   }, [event._id]);
 
-  const handleUpdate = async () => {
+  const handleUpdate = () => {
+    // Cancelling through the edit form asks for the reason too.
+    if (form.status !== event.status && isCancellationStatus(form.status)) {
+      setError(null);
+      setCancelPrompt({ status: form.status, fromEdit: true });
+      return;
+    }
+    saveEdit();
+  };
+
+  const saveEdit = async (cancellation) => {
     setError(null);
     setConflictPrompt(null);
     setIsSaving(true);
@@ -1803,10 +1837,12 @@ export default function EventDetailPanel({
             collected: true,
           }
         : { collected: false },
+      ...cancellation,
     };
 
+    // seriesScope, not isRecurring: class-schedule sessions show no series toggle.
     const url =
-      isRecurring && updateScope === "all"
+      seriesScope && updateScope === "all"
         ? `/api/calendar/${event._id}?updateAll=true`
         : `/api/calendar/${event._id}`;
     // Funding first: if it fails the user keeps the open form and their other
@@ -1819,8 +1855,71 @@ export default function EventDetailPanel({
     finishUpdate(await api.put(url, payload), url, payload);
   };
 
+  // The lesson is cancelled either way; only the text to the teacher can fail separately.
+  const reportTeacherText = (saved) => {
+    // An old outcome stays on a cancelled lesson, so only report right after cancelling.
+    const teacherText = isCancellationStatus(saved?.status) ? saved.cancellation?.teacherText : null;
+    if (teacherText?.status === "sent") toast.success("Teacher texted.");
+    else if (teacherText?.status === "failed") {
+      toast.error({ title: "Lesson cancelled, but the teacher wasn't texted", message: teacherText.error });
+    }
+  };
+
+  // From the edit form, the save can change the time, teacher or student in the same go,
+  // so the dialog describes what is about to be saved rather than what is on screen behind it.
+  const cancelDialogDetails = () => {
+    const fromEdit = Boolean(cancelPrompt?.fromEdit);
+    const savedTeacherID = String(event.teacherID?._id ?? event.teacherID ?? "");
+    const teacherChanged = fromEdit && form.teacherID !== savedTeacherID;
+    const students = (event.customerIDs || []).map((c) => c?.name).filter(Boolean);
+    const savedCustomerID = String(event.customerIDs?.[0]?._id ?? event.customerIDs?.[0] ?? "");
+    const studentChanged = fromEdit && !isGroupClass && form.customerID !== savedCustomerID;
+    const labelOf = (options, id) => options.find((o) => o.value === id)?.label;
+    return {
+      lesson: fromEdit
+        ? { title: form.title, startDateTime: studioWallTimeToUtcISO(form.date, form.start_time, studioTz) }
+        : event,
+      studentNames: studentChanged
+        ? labelOf(customerOptions, form.customerID)
+        : students.length > 3
+          ? `${students.length} students`
+          : students.join(", "),
+      teacherName: teacherChanged
+        ? labelOf(teacherOptions, form.teacherID)
+        : event.teacherID?.name || teacherDetail?.name,
+      // Only known for the saved teacher; the server reports a missing number either way.
+      teacherHasNoPhone: !teacherChanged && Boolean(teacherDetail) && !teacherDetail.phoneNumber,
+    };
+  };
+
+  const confirmCancellation = async (details) => {
+    const prompt = cancelPrompt;
+    if (!prompt) return;
+    if (prompt.fromEdit) {
+      setCancelPrompt(null);
+      saveEdit(details);
+      return;
+    }
+    setError(null);
+    setOverridePrompt(null);
+    setIsSaving(true);
+    const result = await api.put(`/api/calendar/${event._id}`, { status: prompt.status, ...details });
+    setIsSaving(false);
+    if (!result.success) {
+      setCancelPrompt({ ...prompt, error: result.error || "Failed to update status." });
+      return;
+    }
+    setCancelPrompt(null);
+    toast.success(prompt.status.startsWith("no_show") ? "No-show recorded." : "Lesson cancelled.");
+    reportTeacherText(result.data);
+    onUpdated?.();
+    onClose();
+  };
+
   const finishUpdate = (result, url, payload) => {
     if (result.success) {
+      // Here so a save that needed "book anyway" first still reports the text.
+      reportTeacherText(result.data);
       setIsEditing(false);
       onUpdated?.();
     } else if (result.errorData?.needsConflictConfirm) {
@@ -1952,13 +2051,21 @@ export default function EventDetailPanel({
     setError(null);
     setIsDeleting(true);
     const params = new URLSearchParams({ hard: "true" });
-    if (isRecurring && deleteScope === "all") params.set("deleteAll", "true");
-    const result = await api.delete(`/api/calendar/${event._id}?${params}`);
+    // seriesScope, not isRecurring: where the toggle is hidden, only this lesson goes.
+    if (seriesScope && deleteScope === "all") params.set("deleteAll", "true");
+    // Ending the schedule also stops it creating these sessions again.
+    const result = await api.delete(
+      canDeleteUpcoming && deleteScope === "upcoming"
+        ? `/api/class-schedule/${event.recurrenceGroupID}?from=${upcomingFrom}`
+        : `/api/calendar/${event._id}?${params}`,
+    );
     if (result.success) {
       onDeleted?.();
       onClose();
     } else {
-      setError(result.error || "Failed to delete event.");
+      // Booked sessions block the whole removal, so name them.
+      const booked = result.errorData?.conflicts?.map((c) => c.when).join("; ");
+      setError(booked ? `${result.error} (${booked})` : result.error || "Failed to delete event.");
     }
     setIsDeleting(false);
   };
@@ -2340,6 +2447,48 @@ export default function EventDetailPanel({
                     );
                   })()}
 
+                  {(() => {
+                    const cancellation = describeCancellation(event);
+                    if (!cancellation) return null;
+                    return (
+                      <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 space-y-0.5">
+                        <p className="text-[11px] font-semibold text-destructive uppercase tracking-wide">
+                          {cancellation.label}
+                        </p>
+                        <p className="text-[13px] text-foreground">
+                          {cancellation.by ? (
+                            <>
+                              by <span className="font-semibold">{cancellation.by}</span>
+                              {cancellation.email ? (
+                                <span className="text-muted-foreground"> ({cancellation.email})</span>
+                              ) : null}
+                            </>
+                          ) : (
+                            <span className="text-muted-foreground">By: not recorded</span>
+                          )}
+                        </p>
+                        {cancellation.at ? (
+                          <p className="text-[12px] text-muted-foreground">
+                            {formatDisplayDate(cancellation.at, studioTz)} at{" "}
+                            {formatDisplayTime(cancellation.at, studioTz)}
+                          </p>
+                        ) : null}
+                        {cancellation.reason ? (
+                          <p className="pt-1 text-[13px] text-foreground whitespace-pre-wrap break-words">
+                            Reason: {cancellation.reason}
+                          </p>
+                        ) : null}
+                        {cancellation.teacherText ? (
+                          <p className="text-[12px] text-muted-foreground">
+                            {cancellation.teacherText.status === "sent"
+                              ? "Teacher was texted."
+                              : `Teacher text not sent. ${cancellation.teacherText.error || ""}`}
+                          </p>
+                        ) : null}
+                      </div>
+                    );
+                  })()}
+
                   {event.payment?.collected && (
                     <div className="rounded-lg border border-success/40 bg-success/5 px-3 py-2 flex items-center justify-between gap-2">
                       <div>
@@ -2615,7 +2764,7 @@ export default function EventDetailPanel({
                       <span className="text-[13px] text-foreground">Cancel lesson</span>
                       <button
                         type="button"
-                        onClick={() => handleQuickStatus("cancelled_no_charge")}
+                        onClick={() => setCancelPrompt({ status: "cancelled_no_charge" })}
                         disabled={isSaving}
                         className="h-10 rounded-lg border border-border bg-background text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50 transition-colors"
                       >
@@ -2623,7 +2772,7 @@ export default function EventDetailPanel({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleQuickStatus("cancelled_charged")}
+                        onClick={() => setCancelPrompt({ status: "cancelled_charged" })}
                         disabled={isSaving}
                         className="h-10 rounded-lg border border-destructive/30 bg-background text-[13px] font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50 transition-colors"
                       >
@@ -2633,7 +2782,7 @@ export default function EventDetailPanel({
                       <span className="text-[13px] text-foreground">Student didn&apos;t show</span>
                       <button
                         type="button"
-                        onClick={() => handleQuickStatus("no_show_no_charge")}
+                        onClick={() => setCancelPrompt({ status: "no_show_no_charge" })}
                         disabled={isSaving}
                         className="h-10 rounded-lg border border-border bg-background text-[13px] font-medium text-foreground hover:bg-muted disabled:opacity-50 transition-colors"
                       >
@@ -2641,7 +2790,7 @@ export default function EventDetailPanel({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleQuickStatus("no_show_charged")}
+                        onClick={() => setCancelPrompt({ status: "no_show_charged" })}
                         disabled={isSaving}
                         className="h-10 rounded-lg border border-destructive/30 bg-background text-[13px] font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50 transition-colors"
                       >
@@ -2673,6 +2822,31 @@ export default function EventDetailPanel({
                             All in series
                           </button>
                         </div>
+                      )}
+                      {canDeleteUpcoming && (
+                        <>
+                          <div className="flex rounded-lg border border-border overflow-hidden text-[11px] font-medium">
+                            {[
+                              ["this", "This session only"],
+                              ["upcoming", "This and all upcoming"],
+                            ].map(([value, label]) => (
+                              <button
+                                key={value}
+                                type="button"
+                                onClick={() => setDeleteScope(value)}
+                                aria-pressed={deleteScope === value}
+                                className={`flex-1 py-1.5 transition-colors ${deleteScope === value ? "bg-destructive text-white" : "text-muted-foreground hover:bg-muted/40"}`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                          {deleteScope === "upcoming" && (
+                            <p className="text-[11px] text-muted-foreground">
+                              Deletes this session and every later one, and ends the weekly schedule. Earlier sessions are kept.
+                            </p>
+                          )}
+                        </>
                       )}
                       <div className="flex gap-2">
                         <button
@@ -2709,6 +2883,18 @@ export default function EventDetailPanel({
         )}
       </SheetContent>
     </Sheet>
+    {open && cancelPrompt && (
+      <CancelLessonDialog
+        status={cancelPrompt.status}
+        series={Boolean(cancelPrompt.fromEdit) && seriesScope && updateScope === "all"}
+        {...cancelDialogDetails()}
+        studioTz={studioTz}
+        busy={isSaving}
+        error={cancelPrompt.error}
+        onClose={() => setCancelPrompt(null)}
+        onConfirm={confirmCancellation}
+      />
+    )}
     {classSchedule && (
       <GroupClassDrawer
         open={scheduleDrawerOpen}

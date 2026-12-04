@@ -33,7 +33,10 @@ export default function ConflictPrompt({ prompt, onMove, onBookAnyway, onDismiss
                 </span>
                 <span className="text-warning/80">
                   {" "}
-                  — {c.conflictsWith.map((w) => w.title || "Another booking").join(", ")}
+                  —{" "}
+                  {c.conflictsWith
+                    .map((w) => `${w.title || "Another booking"}${w.locationName ? ` at ${w.locationName}` : ""}`)
+                    .join(", ")}
                 </span>
                 {c.suggestions?.length > 0 && (
                   <div className="mt-1 flex flex-wrap items-center gap-1.5">

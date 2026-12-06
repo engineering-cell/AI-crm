@@ -34,6 +34,7 @@ const SOURCE_LABELS = {
   automated_failure: 'Automated failure',
   cloned_conversation: 'Cloned conversation',
 }
+const CHECK_STATUS_LABELS = { pass: 'Pass', fail: 'Fail', unverifiable: 'Unable to verify' }
 
 const TOOL_TRACE_REASON_MESSAGES = {
   source_message_reference_missing: 'This case has no valid reference to the original sent SMS.',
@@ -89,18 +90,18 @@ function Evidence({ review }) {
 }
 
 function ReviewToolEvidence({ review }) {
-  if (review.source !== 'cloned_conversation') return null
+  const isCloned = review.source === 'cloned_conversation'
   const conversationEvidence = (review.conversationMessages || []).flatMap((message) =>
     (message.toolEvidence || []).map((item) => ({ ...item, messageAt: message.createdAt })))
   const evidence = review.reviewScope === 'conversation' && conversationEvidence.length
     ? conversationEvidence : Array.isArray(review.toolEvidence) ? review.toolEvidence : []
   const missing = review.reviewScope === 'conversation'
     ? (review.conversationMessages || []).filter((message) => message.toolTraceStatus === 'unavailable') : []
-  if (review.reviewScope === 'conversation' && evidence.length === 0 && missing.length === 0) return null
+  if (evidence.length === 0 && missing.length === 0 && !(isCloned && review.toolTraceStatus === 'unavailable')) return null
   return (
     <section className="space-y-3 rounded-lg border border-border bg-muted/20 p-4">
-      <h3 className="text-sm font-semibold">Original availability tool evidence</h3>
-      {review.reviewScope !== 'conversation' && review.toolTraceStatus === 'unavailable' && (
+      <h3 className="text-sm font-semibold">{isCloned ? 'Original availability tool evidence' : 'Availability tool result'}</h3>
+      {isCloned && review.reviewScope !== 'conversation' && review.toolTraceStatus === 'unavailable' && (
         <p className="text-sm text-amber-700">
           {TOOL_TRACE_REASON_MESSAGES[review.toolTraceReason] || 'The original availability result could not be verified.'} Availability claims in this case remain unverified.
         </p>
@@ -116,12 +117,26 @@ function ReviewToolEvidence({ review }) {
       {evidence.map((item, index) => (
         <div key={`${item.name}-${index}`} className="space-y-2 text-sm">
           <p className="font-semibold">{item.name}{item.messageAt ? ` - ${formatDate(item.messageAt)}` : ''}</p>
-          <p className="whitespace-pre-wrap break-words">Input: {JSON.stringify(item.args || {})}</p>
-          <p className="whitespace-pre-wrap break-words">Result: {item.result}</p>
+          <dl className="space-y-2">
+            {item.requested && <DetailField label="Customer requested" value={JSON.stringify(item.requested)} />}
+            <DetailField label="Tool arguments" value={JSON.stringify(item.args || {})} />
+            {item.effectiveArgs && <DetailField label="Effective search arguments" value={JSON.stringify(item.effectiveArgs)} />}
+            {item.status && <DetailField label="Result status" value={item.status} />}
+            {Array.isArray(item.slots) && <DetailField label="Returned slots" value={item.slots.length ? item.slots.join('\n') : 'None'} />}
+            {typeof item.alternatives === 'boolean' && <DetailField label="Alternative slots" value={item.alternatives ? 'Yes' : 'No'} />}
+            <DetailField label="Result" value={item.result} />
+          </dl>
         </div>
       ))}
     </section>
   )
+}
+
+function reviewTitle(review) {
+  if (review.reviewScope === 'conversation') return 'Conversation review'
+  if (review.reviewType === 'tools') return 'Tool result review'
+  if (review.source === 'cloned_conversation' && review.issueType === 'source_conflict') return 'Older review finding'
+  return ISSUE_LABELS[review.issueType] || review.issueType || 'Review case'
 }
 
 function keyConversationMessages(messages) {
@@ -144,24 +159,32 @@ function issueContext(issue, messages) {
   }
 }
 
-function ConversationIssueCard({ issue, number, messages }) {
+function conversationIssueLabel(issue, isOlderReview) {
+  if (issue.toolEventId || issue.issueType === 'tools' || (!isOlderReview && issue.issueType === 'other')) return isOlderReview ? 'Previous availability review' : 'Tool results'
+  if (issue.issueType === 'source_conflict') return 'Older review finding'
+  return ISSUE_LABELS[issue.issueType] || issue.issueType || 'Other issue'
+}
+
+function ConversationIssueCard({ issue, number, messages, isOlderReview }) {
   const { agent, customer, messageNumber } = issueContext(issue, messages)
+  const isToolIssue = Boolean(issue.toolEventId || issue.issueType === 'tools' || (!isOlderReview && issue.issueType === 'other'))
   return (
     <li className="space-y-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="font-semibold">Issue {number}: {ISSUE_LABELS[issue.issueType] || 'Other issue'}</h4>
+        <h4 className="font-semibold">Issue {number}: {conversationIssueLabel(issue, isOlderReview)}</h4>
         {agent?.id && <a href={`#review-message-${agent.id}`} className="text-xs font-medium text-primary underline">View message {messageNumber} in conversation</a>}
       </div>
       <dl className="space-y-3">
-        <DetailField label="Customer said before this reply" value={customer?.text || 'No earlier customer message in the captured conversation.'} />
+        {!isToolIssue && <DetailField label="Customer said before this reply" value={customer?.text || 'No earlier customer message in the captured conversation.'} />}
         <DetailField label="Agent said" value={agent?.text || issue.draftExcerpt} />
+        {isToolIssue && <DetailField label="Customer requested day/time" value={issue.customerRequest || customer?.text} />}
         {issue.earlierAgentMessage && <DetailField label="Earlier agent question" value={issue.earlierAgentMessage} />}
         <DetailField label="Why this was flagged" value={issue.reason} />
         <DetailField label="Suggested reply instead" value={issue.correctedReply} />
       </dl>
       {issue.sourceExcerpt && (
         <details className="text-sm">
-          <summary className="cursor-pointer font-medium">Supporting prompt or knowledge excerpt</summary>
+          <summary className="cursor-pointer font-medium">Supporting review excerpt</summary>
           <p className="mt-2 whitespace-pre-wrap break-words">{issue.sourceExcerpt}</p>
         </details>
       )}
@@ -169,13 +192,13 @@ function ConversationIssueCard({ issue, number, messages }) {
   )
 }
 
-function ConversationIssues({ issues, messages }) {
+function ConversationIssues({ issues, messages, isOlderReview }) {
   if (!Array.isArray(issues) || issues.length === 0) return null
   return (
     <section className="space-y-3 rounded-lg border border-border bg-muted/20 p-4">
       <h3 className="text-base font-semibold">Issues found ({issues.length})</h3>
       <ol className="space-y-3 text-sm">
-        {issues.map((issue, index) => <ConversationIssueCard key={`${issue.agentMessageId}-${issue.issueType}-${issue.reason}`} issue={issue} number={index + 1} messages={messages} />)}
+        {issues.map((issue, index) => <ConversationIssueCard key={`${issue.agentMessageId}-${issue.issueType}-${issue.reason}`} issue={issue} number={index + 1} messages={messages} isOlderReview={isOlderReview} />)}
       </ol>
     </section>
   )
@@ -205,7 +228,7 @@ function ReviewHeader({ review }) {
   return (
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div>
-        <h2 className="text-lg font-semibold">{review.reviewScope === 'conversation' ? 'Conversation review' : ISSUE_LABELS[review.issueType] || review.issueType || 'Review case'}</h2>
+        <h2 className="text-lg font-semibold">{reviewTitle(review)}</h2>
         {review.source === 'cloned_conversation' && review.sourceStudioName && (
           <p className="text-sm text-muted-foreground">{review.sourceOrganisationName} · {review.sourceStudioName}</p>
         )}
@@ -262,12 +285,29 @@ function ReviewSources({ review }) {
 function ConversationReviewInformation({ review }) {
   const messages = Array.isArray(review.conversationMessages) ? review.conversationMessages : []
   const issueAgentIds = new Set((review.conversationIssues || []).map((issue) => issue.agentMessageId).filter(Boolean))
+  const isOlderReview = review.reviewVersion < 13 || Boolean(review.reviewChecks?.conflicts)
+  const toolIssues = (review.conversationIssues || []).filter((issue) => issue.issueType === 'tools'
+    || issue.toolEventId || (!isOlderReview && issue.issueType === 'other'))
+  const toolReason = review.reviewCheckReasons?.tools
+  const showToolReason = toolReason && !toolIssues.some((issue) => issue.reason?.trim() === toolReason.trim())
   return (
     <>
-      <ConversationIssues issues={review.conversationIssues} messages={messages} />
+      {isOlderReview && <p className="text-sm text-muted-foreground">Older review: this case used a previous review process.</p>}
+      {review.reviewChecks && (
+        <dl className="space-y-2">
+          <DetailField label="History" value={CHECK_STATUS_LABELS[review.reviewChecks.history] || 'Not checked'} />
+          <DetailField label={isOlderReview ? 'Previous availability review' : 'Tool results'} value={CHECK_STATUS_LABELS[review.reviewChecks.tools] || 'Not checked'} />
+        </dl>
+      )}
+      {review.reviewChecks?.tools === 'unverifiable' && toolIssues.length === 0 && (
+        <p className="text-sm text-amber-700">{review.reviewCheckReasons?.tools || 'The tool results could not be verified.'}</p>
+      )}
+      {review.reviewChecks?.tools === 'fail' && showToolReason && (
+        <p className="text-sm text-destructive">{toolReason}</p>
+      )}
+      <ConversationIssues issues={review.conversationIssues} messages={messages} isOlderReview={isOlderReview} />
       <ConversationContext messages={messages} full issueAgentIds={issueAgentIds} />
-      <ReviewToolEvidence review={review} />
-      <ReviewSources review={review} />
+      {isOlderReview && <ReviewToolEvidence review={review} />}
       {review.status === 'approved' && <dl><DetailField label="Approved reply for future examples" value={review.approvedReply} /></dl>}
       {review.reviewedAt && <dl><DetailField label="Decision made" value={formatDate(review.reviewedAt)} /></dl>}
     </>
@@ -298,7 +338,8 @@ function ReviewInformation({ review }) {
       {isPassed && (
         <dl className="space-y-4">
           <DetailField label="History review" value={review.reviewDecisions?.history} />
-          <DetailField label="Prompt and knowledge review" value={review.reviewDecisions?.conflict} />
+          {review.reviewDecisions?.tools && <DetailField label="Tool result review" value={review.reviewDecisions.tools} />}
+          {review.reviewDecisions?.conflict && <DetailField label="Prompt and knowledge review" value={review.reviewDecisions.conflict} />}
         </dl>
       )}
       <dl className="space-y-4">
@@ -373,7 +414,7 @@ function ReviewList({ reviews, selectedId, onSelect }) {
             aria-current={selectedId === review._id ? 'true' : undefined}
             className={`w-full space-y-1 p-4 text-left hover:bg-muted/40 ${selectedId === review._id ? 'bg-muted/50' : ''}`}
           >
-            <div className="text-sm font-semibold">{review.reviewScope === 'conversation' ? 'Conversation review' : ISSUE_LABELS[review.issueType] || review.issueType || 'Review case'}</div>
+            <div className="text-sm font-semibold">{reviewTitle(review)}</div>
             {review.source === 'cloned_conversation' && review.sourceStudioName && (
               <p className="text-xs text-muted-foreground">{review.sourceOrganisationName} · {review.sourceStudioName}</p>
             )}
@@ -682,6 +723,7 @@ export default function AiReplyReviewsContent() {
 
         {view === 'simulation' && (
           <div className="space-y-4">
+            <ClonedConversationsPanel canRead={permissions.read} canWrite={permissions.write} simulationMode />
             <CurrentRagSimulationPanel canWrite={permissions.write} onSendToReview={sendSimulationToReview} />
           </div>
         )}

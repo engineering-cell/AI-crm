@@ -56,7 +56,8 @@ import LocationSelector from "@/components/shared/LocationSelector";
 import AutopayControl from "@/components/payments/AutopayControl";
 import PayInstallmentDialog from "@/components/payments/PayInstallmentDialog";
 import PaymentDueCard from "@/components/payments/PaymentDueCard";
-import api from "@/lib/api";
+import api, { getApiBaseUrl } from "@/lib/api";
+import { getToken } from "@/lib/auth";
 import CancelLessonDialog from "@/components/calendar/CancelLessonDialog";
 import SendLessonListDialog from "@/components/customers/SendLessonListDialog";
 import { upcomingLessonsToSend } from "@/lib/lessonListMessage";
@@ -8084,7 +8085,18 @@ function MetricCard({ label, value, hint, accent = "text-foreground", children }
   );
 }
 
-function OverviewSection({ customer, locations, summary, onOpen, onUpdated }) {
+function OverviewSection({
+  customer,
+  locations,
+  summary,
+  onOpen,
+  onUpdated,
+  teachers = [],
+  teachersLoading = false,
+  teachersUpdating = false,
+  onPrimaryTeacherChange,
+  onSecondaryTeacherChange,
+}) {
   const now = Date.now();
   const toast = useToast();
   const { statuses: lifecycleStatuses } = useCustomerLifecycleStatuses();
@@ -8484,49 +8496,98 @@ function OverviewSection({ customer, locations, summary, onOpen, onUpdated }) {
             )}
           </section>
 
-          <Panel title="Teachers">
-            {customer?.primaryTeacher ? (
-              <div className="space-y-3">
-                <div className="min-w-0">
-                  <p className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                    Primary teacher
-                  </p>
-                  <p className="mt-0.5 truncate text-[13px] font-medium text-foreground">
-                    {customer.primaryTeacher?.name || "—"}
-                  </p>
-                  {customer.primaryTeacher?.lessonCount != null && (
-                    <p className="text-[11px] text-muted-foreground">
-                      {customer.primaryTeacher.lessonCount} private lesson
-                      {customer.primaryTeacher.lessonCount === 1 ? "" : "s"}
+          <Panel title="Assigned Teachers">
+            {(() => {
+              const teacherIdOf = (t) => {
+                if (!t) return "";
+                if (typeof t === "object") return String(t._id || t.id || "");
+                return String(t);
+              };
+
+              // Prefer saved/computed primary & secondary from the customer payload.
+              // If those are empty (e.g. trial with no private lessons yet), fall back
+              // to the next lesson's teacher so the dropdown isn't blank by default.
+              const nextTeacherId = teacherIdOf(nextLesson?.teacherID);
+              const nextTeacherName =
+                nextLesson?.teacherID?.name ||
+                (typeof nextLesson?.teacherID === "object" ? "" : "");
+
+              const primaryId =
+                teacherIdOf(customer?.primaryTeacher) || nextTeacherId || "";
+              const secondaryId = teacherIdOf(customer?.secondaryTeacher);
+
+              const optionsById = new Map(
+                (Array.isArray(teachers) ? teachers : []).map((t) => [
+                  teacherIdOf(t),
+                  { ...t, _id: teacherIdOf(t) },
+                ]),
+              );
+              for (const current of [
+                customer?.primaryTeacher,
+                customer?.secondaryTeacher,
+                nextTeacherId
+                  ? { _id: nextTeacherId, name: nextTeacherName || "Teacher" }
+                  : null,
+              ]) {
+                const id = teacherIdOf(current);
+                if (id && !optionsById.has(id)) {
+                  optionsById.set(id, { ...current, _id: id });
+                }
+              }
+              const options = [...optionsById.values()]
+                .filter((t) => teacherIdOf(t))
+                .sort((a, b) =>
+                  String(a.name || "").localeCompare(String(b.name || "")),
+                );
+
+              return (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="min-w-0">
+                    <p className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                      Primary teacher
                     </p>
-                  )}
+                    <select
+                      className="mt-1.5 h-10 w-full rounded-lg border border-border bg-background px-3 text-[13px] text-foreground outline-none focus:border-primary disabled:opacity-60"
+                      value={primaryId}
+                      onChange={(e) => onPrimaryTeacherChange?.(e.target.value)}
+                      disabled={teachersUpdating || teachersLoading}
+                      aria-label="Primary teacher"
+                    >
+                      <option value="">
+                        {teachersLoading ? "Loading…" : "Select a teacher"}
+                      </option>
+                      {options.map((t) => (
+                        <option key={teacherIdOf(t)} value={teacherIdOf(t)}>
+                          {t.name || "Teacher"}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="min-w-0">
+                    <p className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                      Secondary teacher
+                    </p>
+                    <select
+                      className="mt-1.5 h-10 w-full rounded-lg border border-border bg-background px-3 text-[13px] text-foreground outline-none focus:border-primary disabled:opacity-60"
+                      value={secondaryId && secondaryId !== primaryId ? secondaryId : ""}
+                      onChange={(e) => onSecondaryTeacherChange?.(e.target.value)}
+                      disabled={teachersUpdating || teachersLoading}
+                      aria-label="Secondary teacher"
+                    >
+                      <option value="">
+                        {teachersLoading ? "Loading…" : "Select a teacher"}
+                      </option>
+                      {options.map((t) => (
+                        <option key={teacherIdOf(t)} value={teacherIdOf(t)}>
+                          {t.name || "Teacher"}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
-                <div className="min-w-0 border-t border-border pt-3">
-                  <p className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                    Secondary teacher
-                  </p>
-                  {customer?.secondaryTeacher ? (
-                    <>
-                      <p className="mt-0.5 truncate text-[13px] font-medium text-foreground">
-                        {customer.secondaryTeacher?.name || "—"}
-                      </p>
-                      {customer.secondaryTeacher?.lessonCount != null && (
-                        <p className="text-[11px] text-muted-foreground">
-                          {customer.secondaryTeacher.lessonCount} private lesson
-                          {customer.secondaryTeacher.lessonCount === 1 ? "" : "s"}
-                        </p>
-                      )}
-                    </>
-                  ) : (
-                    <p className="mt-0.5 text-[13px] text-muted-foreground">—</p>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <p className="text-[12px] text-muted-foreground">
-                No private lessons yet
-              </p>
-            )}
+              );
+            })()}
           </Panel>
 
           <Panel
@@ -8701,6 +8762,11 @@ export default function CustomerDetailPage() {
   const [customer, setCustomer] = useState(null);
   const [locations, setLocations] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [customerTeachers, setCustomerTeachers] = useState([]);
+  const [customerTeachersLoading, setCustomerTeachersLoading] = useState(false);
+  const customerTeachersLoadedKeyRef = useRef(null);
+  const customerTeachersRequestRef = useRef(0);
+  const [customerTeachersUpdating, setCustomerTeachersUpdating] = useState(false);
   // `section` is the pill nav; `view` is the drill-in open inside it (null =
   // the section's own index). Both are mirrored into the query string so a
   // refresh or a shared link reopens exactly what the user was looking at.
@@ -8721,6 +8787,7 @@ export default function CustomerDetailPage() {
     };
   });
   const summary = useAccountSummary(id);
+  const toast = useToast();
 
   const go = useCallback((section, view = null, extra = {}) => {
     setNav({
@@ -8765,6 +8832,139 @@ export default function CustomerDetailPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // Teachers for this student's studio only. Use the student's location in the
+  // request header (not the branch switcher), so All Branches / another studio
+  // still loads the right roster.
+  useEffect(() => {
+    if (!customer?._id) return;
+
+    const asLocId = (loc) => {
+      if (!loc) return "";
+      if (typeof loc === "object") return String(loc._id || loc.id || "");
+      return String(loc);
+    };
+    const locIds = (Array.isArray(customer.locationID) ? customer.locationID : [])
+      .map(asLocId)
+      .filter(Boolean);
+    if (!locIds.length) {
+      setCustomerTeachers([]);
+      setCustomerTeachersLoading(false);
+      customerTeachersLoadedKeyRef.current = null;
+      return;
+    }
+
+    const locationKey = locIds.slice().sort().join(",");
+    const key = `${customer._id}:${locationKey}`;
+    if (customerTeachersLoadedKeyRef.current === key) return;
+
+    const requestId = ++customerTeachersRequestRef.current;
+    setCustomerTeachersLoading(true);
+
+    (async () => {
+      const token = getToken();
+      if (!token) {
+        if (requestId === customerTeachersRequestRef.current) {
+          setCustomerTeachers([]);
+          setCustomerTeachersLoading(false);
+        }
+        return;
+      }
+
+      try {
+        // One request for the home studio. /api/teacher already filters by
+        // x-location-id, so trust that list — don't re-filter it away.
+        const res = await fetch(
+          `${getApiBaseUrl()}/api/teacher?limit=200&status=active`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "x-location-id": locIds[0],
+            },
+          },
+        );
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || json?.success === false) {
+          throw new Error(json?.message || `Teachers request failed (${res.status})`);
+        }
+        const list = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
+        const teachers = [...list].sort((a, b) =>
+          String(a.name || "").localeCompare(String(b.name || "")),
+        );
+
+        if (requestId !== customerTeachersRequestRef.current) return;
+        customerTeachersLoadedKeyRef.current = key;
+        setCustomerTeachers(teachers);
+      } catch (e) {
+        if (requestId !== customerTeachersRequestRef.current) return;
+        customerTeachersLoadedKeyRef.current = null;
+        setCustomerTeachers([]);
+        toast.error({
+          title: "Couldn't load teachers",
+          message: e?.message || "Please refresh and try again.",
+        });
+      } finally {
+        if (requestId === customerTeachersRequestRef.current) {
+          setCustomerTeachersLoading(false);
+        }
+      }
+    })();
+    // toast is stable enough for errors; don't re-fetch when its identity changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customer?._id, Array.isArray(customer?.locationID) ? customer.locationID.map((l) => (typeof l === "object" ? String(l?._id || "") : String(l || ""))).join(",") : ""]);
+
+  const persistTeacherOverrides = async (payload) => {
+    if (!customer?._id || customerTeachersUpdating) return;
+    setCustomerTeachersUpdating(true);
+    try {
+      const res = await api.put(`/api/customer/${customer._id}`, payload);
+      if (!res?.success) {
+        toast.error({
+          title: "Failed to update teachers",
+          message: res?.error || "Request failed.",
+        });
+        return;
+      }
+      toast.success(res?.message || "Teachers updated");
+      await load();
+    } catch (e) {
+      toast.error({ title: "Failed to update teachers", message: e?.message || "Request failed." });
+    } finally {
+      setCustomerTeachersUpdating(false);
+    }
+  };
+
+  const handlePrimaryTeacherChange = async (nextId) => {
+    const nextPrimaryID = nextId || null;
+    const currentSecondaryID = customer?.secondaryTeacher?._id
+      ? String(customer.secondaryTeacher._id)
+      : null;
+
+    const payload = { primaryTeacherOverrideID: nextPrimaryID };
+    if (
+      nextPrimaryID &&
+      currentSecondaryID &&
+      String(nextPrimaryID) === currentSecondaryID
+    ) {
+      payload.secondaryTeacherOverrideID = null;
+    }
+    await persistTeacherOverrides(payload);
+  };
+
+  const handleSecondaryTeacherChange = async (nextId) => {
+    const nextSecondaryID = nextId || null;
+    const currentPrimaryID = customer?.primaryTeacher?._id
+      ? String(customer.primaryTeacher._id)
+      : null;
+
+    const payload = {
+      secondaryTeacherOverrideID:
+        nextSecondaryID && currentPrimaryID && String(nextSecondaryID) === currentPrimaryID
+          ? null
+          : nextSecondaryID,
+    };
+    await persistTeacherOverrides(payload);
+  };
 
   // Drill-in views change their own data (cancel, pay, enroll) — refresh the
   // shared summary on the way back so the indexes and Overview aren't stale.
@@ -8946,6 +9146,11 @@ export default function CustomerDetailPage() {
             summary={summary}
             onOpen={openView}
             onUpdated={load}
+            teachers={customerTeachers}
+            teachersLoading={customerTeachersLoading}
+            teachersUpdating={customerTeachersUpdating}
+            onPrimaryTeacherChange={handlePrimaryTeacherChange}
+            onSecondaryTeacherChange={handleSecondaryTeacherChange}
           />
         ) : section.id === "communication" ? (
           <CommunicationSection customer={customer} />

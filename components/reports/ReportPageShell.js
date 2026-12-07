@@ -42,6 +42,7 @@ function ReportPageShellContent({
   renderDrill,
   drillTitle = 'Detail',
   summaryKeys = [],
+  searchPlaceholder,
 }) {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -119,7 +120,7 @@ function ReportPageShellContent({
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-          <ReportSearchInput value={filters.search || ''} onChange={handleSearchChange} />
+          <ReportSearchInput value={filters.search || ''} onChange={handleSearchChange} placeholder={searchPlaceholder} />
           <ReportActiveFiltersBar
             activeCount={activeFilterCount}
             chips={activeFilterChips}

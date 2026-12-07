@@ -58,6 +58,8 @@ import PayInstallmentDialog from "@/components/payments/PayInstallmentDialog";
 import PaymentDueCard from "@/components/payments/PaymentDueCard";
 import api from "@/lib/api";
 import CancelLessonDialog from "@/components/calendar/CancelLessonDialog";
+import SendLessonListDialog from "@/components/customers/SendLessonListDialog";
+import { upcomingLessonsToSend } from "@/lib/lessonListMessage";
 import { saleNotes } from "@/lib/saleNotes";
 import { hasPermission } from "@/lib/permissions";
 import { deriveEffectiveStatus } from "@/lib/eventStatus";
@@ -6954,12 +6956,13 @@ const LESSON_FILTERS = [
   { id: "unpaid", label: "Unpaid" },
 ];
 
-function LessonsTab({ customer }) {
+function LessonsTab({ customer, locations = [] }) {
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeFilters, setActiveFilters] = useState(new Set());
   const [showFilters, setShowFilters] = useState(false);
   const [sortOrder, setSortOrder] = useState("new_to_old");
+  const [sendListOpen, setSendListOpen] = useState(false);
   const [membershipCoverageSet, setMembershipCoverageSet] = useState(() => new Set());
   const custId = String(customer?._id ?? "");
   const lifetime = useLifetimeStats(customer?._id);
@@ -7066,14 +7069,40 @@ function LessonsTab({ customer }) {
       return sortOrder === "old_to_new" ? diff : -diff;
     });
 
+  // What "Send schedule" sends: the lessons on screen (filter applied) that the
+  // student still has coming up. Completed, cancelled and missed lessons, holds,
+  // to-dos and old-system records are left out, so a "here are your lessons"
+  // message never lists one they shouldn't turn up for.
+  const sendableLessons = upcomingLessonsToSend(
+    filteredEvents.filter((ev) => isPayableLesson(ev) && !isMigratedEvent(ev)),
+  );
+
   return (
     <div className="space-y-4">
+      <SendLessonListDialog
+        open={sendListOpen}
+        onClose={() => setSendListOpen(false)}
+        customer={customer}
+        lessons={sendableLessons}
+        timezone={getStudioTimezone()}
+        locations={locations}
+      />
       <div className="flex items-center justify-between">
         <p className="text-[13px] text-muted-foreground">
           {filteredEvents.length} event{filteredEvents.length !== 1 ? "s" : ""}
           {activeFilters.size > 0 ? " · filtered" : ""}
         </p>
         <div className="flex items-center gap-2">
+          {sendableLessons.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSendListOpen(true)}
+              className="flex items-center gap-1.5 h-8 rounded-lg border border-border bg-background px-3 text-[12px] font-medium text-muted-foreground hover:text-foreground transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Send className="h-3.5 w-3.5" />
+              Send schedule
+            </button>
+          )}
           <div className="flex items-center rounded-lg border border-border overflow-hidden text-[12px] font-medium">
             <button
               type="button"
@@ -8808,7 +8837,7 @@ export default function CustomerDetailPage() {
       />
     ),
     payments: () => <PaymentsTab customerID={customer._id} />,
-    lessons: () => <LessonsTab customer={customer} />,
+    lessons: () => <LessonsTab customer={customer} locations={locations} />,
     history: () => <HistoryTab customer={customer} />,
     notes: () => <NotesTab customer={customer} onUpdated={load} />,
     members: () => <MembersTab customer={customer} onUpdated={load} />,

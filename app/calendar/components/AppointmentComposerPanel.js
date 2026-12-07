@@ -503,6 +503,7 @@ function NewStudentInlineForm({ onCreate, onCancel }) {
 // can later fund it.
 function UnallocatedServicePicker({
   reason,
+  message,
   hideDisclaimer = false,
   allServices,
   selectedServiceId,
@@ -542,13 +543,27 @@ function UnallocatedServicePicker({
           : "rounded-xl border border-warning/30 bg-warning/5 p-3 space-y-2.5"
       }
     >
+      {hideDisclaimer && (
+        // A student who paid for an intro skips the warning, but staff still need to
+        // know this box books a lesson ahead rather than one they've paid for.
+        <div className="space-y-0.5">
+          <p className="text-[12px] font-semibold text-foreground">Or book ahead (not paid yet)</p>
+          <p className="text-[11px] text-muted-foreground leading-relaxed">
+            Nothing is charged now. The next package they buy that includes this service will use this lesson.
+          </p>
+        </div>
+      )}
       {!hideDisclaimer && (
         <div className="flex items-start gap-2">
           <AlertTriangle className="h-3.5 w-3.5 text-warning shrink-0 mt-0.5" />
           <p className="text-[11px] text-warning leading-relaxed">
-            {reason} You can still book ahead — pick a service below. Nothing is
-            charged now, and the next package purchased will claim these lessons
-            automatically.
+            {message || (
+              <>
+                {reason} You can still book ahead — pick a service below. Nothing is
+                charged now, and the next package purchased will claim these lessons
+                automatically.
+              </>
+            )}
           </p>
         </div>
       )}
@@ -579,7 +594,7 @@ function UnallocatedServicePicker({
 
 // ─── Enrollment → Package → Service selector ──────────────────────────────────
 
-function EnrollmentServiceSelector({
+export function EnrollmentServiceSelector({
   customerId,
   enrollments,
   selectedEnrollmentId,
@@ -590,7 +605,12 @@ function EnrollmentServiceSelector({
   onOpenEnrollmentWizard,
   hasPurchasedIntro = false,
   introLookupSettled = true,
+  hasMembership = false,
+  membershipSelected = false,
 }) {
+  // A service picked through a membership belongs to the membership picker, not
+  // to the book-ahead box below it.
+  const aheadSelectedId = membershipSelected ? "" : selectedServiceId;
   // An unallocated booking must not carry any package/enrollment selection, or
   // the backend funds the session from that enrollment's credits. Clear the
   // enrollment (and, via onServiceSelect, the membership) before selecting.
@@ -631,14 +651,20 @@ function EnrollmentServiceSelector({
   // made to pick the only option, same reasoning as TerminalDeviceField
   // preselecting a lone reader. Runs only while nothing is chosen yet, so it
   // never overrides a real pick.
+  // "Book ahead": the student has lessons left on some services but staff want a
+  // different one (e.g. In-House Coaching left, booking a Private Lesson). The
+  // lesson is booked unallocated and the next package with that service claims it.
+  const [bookAhead, setBookAhead] = useState(false);
+  useEffect(() => setBookAhead(false), [customerId]);
+
   const onlyBookableId = bookableEnrollments.length === 1 ? String(bookableEnrollments[0]._id) : null;
   useEffect(() => {
-    if (!customerId || selectedEnrollmentId || !onlyBookableId) return;
+    if (!customerId || selectedEnrollmentId || !onlyBookableId || bookAhead || membershipSelected) return;
     handleEnrollmentChange(onlyBookableId);
     // handleEnrollmentChange is recreated each render but does the same thing for
     // the same id; keying on the id itself is what actually matters here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [customerId, selectedEnrollmentId, onlyBookableId]);
+  }, [customerId, selectedEnrollmentId, onlyBookableId, bookAhead, membershipSelected]);
 
   if (!customerId) return null;
 
@@ -646,7 +672,8 @@ function EnrollmentServiceSelector({
   // is charged" sentence is for a student who bought nothing — no package and
   // no intro. Hold that sentence until the intro lookup finishes so it does
   // not flash for someone who already paid for an intro.
-  const hideUnallocatedDisclaimer = !introLookupSettled || hasPurchasedIntro;
+  // A student with a membership isn't "without anything" either.
+  const hideUnallocatedDisclaimer = !introLookupSettled || hasPurchasedIntro || hasMembership;
 
   if (enrollments.length === 0) {
     return (
@@ -654,7 +681,7 @@ function EnrollmentServiceSelector({
         reason="This student has no enrollments yet."
         hideDisclaimer={hideUnallocatedDisclaimer}
         allServices={allServices}
-        selectedServiceId={selectedServiceId}
+        selectedServiceId={aheadSelectedId}
         onServiceSelect={handleUnallocatedServiceSelect}
         onOpenEnrollmentWizard={onOpenEnrollmentWizard}
       />
@@ -667,7 +694,7 @@ function EnrollmentServiceSelector({
         reason="This student has no active package."
         hideDisclaimer={hideUnallocatedDisclaimer}
         allServices={allServices}
-        selectedServiceId={selectedServiceId}
+        selectedServiceId={aheadSelectedId}
         onServiceSelect={handleUnallocatedServiceSelect}
         onOpenEnrollmentWizard={onOpenEnrollmentWizard}
       />
@@ -689,7 +716,7 @@ function EnrollmentServiceSelector({
         reason="This student has used every session in their package."
         hideDisclaimer={hideUnallocatedDisclaimer}
         allServices={allServices}
-        selectedServiceId={selectedServiceId}
+        selectedServiceId={aheadSelectedId}
         onServiceSelect={handleUnallocatedServiceSelect}
         onOpenEnrollmentWizard={onOpenEnrollmentWizard}
       />
@@ -717,6 +744,31 @@ function EnrollmentServiceSelector({
   const packageEnrollments = bookableEnrollments.filter((e) => e.package.packageRef);
   const serviceEnrollments = bookableEnrollments.filter((e) => !e.package.packageRef);
 
+  // Every service in this tab is listed. One the student still has lessons on is
+  // marked: the backend takes it from their package as usual, so it isn't unpaid.
+  const coveredCodes = new Set(
+    bookableEnrollments.flatMap((e) =>
+      (e.package.services ?? []).filter((s) => s.sessionsRemaining > 0).map((s) => s.serviceCode),
+    ),
+  );
+  const aheadServices = allServices.map((s) =>
+    coveredCodes.has(s.serviceCode)
+      ? { ...s, serviceName: `${s.serviceName || s.serviceCode} (uses their package)` }
+      : s,
+  );
+  const BOOK_AHEAD = "__book_ahead__";
+  const bookAheadOption = allServices.length > 0 ? [{ value: BOOK_AHEAD, label: "Book ahead (not paid yet)" }] : [];
+
+  const pickEnrollment = (v) => {
+    if (v === BOOK_AHEAD) {
+      setBookAhead(true);
+      onEnrollmentSelect("");
+      return;
+    }
+    setBookAhead(false);
+    handleEnrollmentChange(v);
+  };
+
   const packageOptions = packageEnrollments.map((e) => ({
     value: String(e._id),
     label: e.package.packageName || "Unnamed Package",
@@ -728,6 +780,8 @@ function EnrollmentServiceSelector({
       .join(", ");
     return { value: String(e._id), label: e.label || svcNames || "Services" };
   });
+  // The book-ahead choice sits at the end of the first list shown.
+  const aheadInPackages = packageEnrollments.length > 0;
 
   return (
     <div className="space-y-2">
@@ -735,9 +789,13 @@ function EnrollmentServiceSelector({
         <div>
           <FieldLabel>Package</FieldLabel>
           <StyledSelect
-            value={serviceEnrollments.some((e) => String(e._id) === selectedEnrollmentId) ? "" : selectedEnrollmentId}
-            onChange={handleEnrollmentChange}
-            options={packageOptions}
+            value={
+              bookAhead
+                ? BOOK_AHEAD
+                : serviceEnrollments.some((e) => String(e._id) === selectedEnrollmentId) ? "" : selectedEnrollmentId
+            }
+            onChange={pickEnrollment}
+            options={[...packageOptions, ...bookAheadOption]}
             placeholder="Select package…"
           />
         </div>
@@ -746,24 +804,39 @@ function EnrollmentServiceSelector({
         <div>
           <FieldLabel>Services</FieldLabel>
           <StyledSelect
-            value={packageEnrollments.some((e) => String(e._id) === selectedEnrollmentId) ? "" : selectedEnrollmentId}
-            onChange={handleEnrollmentChange}
-            options={serviceOptions}
+            value={
+              bookAhead && !aheadInPackages
+                ? BOOK_AHEAD
+                : packageEnrollments.some((e) => String(e._id) === selectedEnrollmentId) ? "" : selectedEnrollmentId
+            }
+            onChange={pickEnrollment}
+            options={aheadInPackages ? serviceOptions : [...serviceOptions, ...bookAheadOption]}
             placeholder="Select service…"
           />
         </div>
       )}
-      <div>
-        <button
-          type="button"
-          onClick={() => onOpenEnrollmentWizard?.(true)}
-          className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-brand hover:underline"
-        >
-          <Plus className="h-3 w-3" /> Add enrollment
-        </button>
-      </div>
 
-      {selectedEnrollment && cp && (
+      {bookAhead ? (
+        <UnallocatedServicePicker
+          message="Nothing is charged now. The next package they buy that includes this service will use this lesson."
+          allServices={aheadServices}
+          selectedServiceId={aheadSelectedId}
+          onServiceSelect={handleUnallocatedServiceSelect}
+          onOpenEnrollmentWizard={onOpenEnrollmentWizard}
+        />
+      ) : (
+        <div>
+          <button
+            type="button"
+            onClick={() => onOpenEnrollmentWizard?.(true)}
+            className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-brand hover:underline"
+          >
+            <Plus className="h-3 w-3" /> Add enrollment
+          </button>
+        </div>
+      )}
+
+      {!bookAhead && selectedEnrollment && cp && (
         <>
 
           {/* Services */}
@@ -1102,7 +1175,7 @@ function PaidIntroOptions({ introSummary, selectedPurchaseId, onSelectPurchase }
                 <div className="min-w-0">
                   <p className="text-[11px] font-medium truncate">{name}</p>
                   <p className="text-[10px] text-muted-foreground">
-                    Already paid — book without charging
+                    {selected ? "Selected — click again to book something else" : "Already paid — book without charging"}
                   </p>
                 </div>
               </div>
@@ -1135,6 +1208,7 @@ function WhoSection({
   const selectedCustomer = rawCustomers?.find((c) => String(c._id) === form.customer_id);
   const selectedMembers = selectedCustomer?.members || [];
   const [showNew, setShowNew] = useState(false);
+  const [hasMembership, setHasMembership] = useState(false);
 
   return (
     <div className="space-y-3">
@@ -1211,6 +1285,15 @@ function WhoSection({
             form.funding_source === "paid_intro" ? form.paid_intro_purchase_id : ""
           }
           onSelectPurchase={(purchase) => {
+            // Clicking the chosen intro again unselects it, so staff can book ahead
+            // or use a package/membership instead without changing the student.
+            if (form.funding_source === "paid_intro" && form.paid_intro_purchase_id === String(purchase._id)) {
+              setField("funding_source", "");
+              setField("paid_intro_purchase_id", "");
+              setField("service_id", "");
+              setField("event_color", "");
+              return;
+            }
             setField("enrollment_id", "");
             setField("customer_membership_id", "");
             setField("service_id", "");
@@ -1232,6 +1315,7 @@ function WhoSection({
           allServices={allServices}
           selectedServiceId={form.service_id}
           selectedMembershipId={form.customer_membership_id}
+          onHasMembershipChange={setHasMembership}
           onSelect={(membershipId, serviceId, color) => {
             setField("enrollment_id", "");
             setField("session_payment_method", "");
@@ -1267,6 +1351,8 @@ function WhoSection({
           selectedServiceId={form.service_id}
           allServices={allServices}
           onOpenEnrollmentWizard={onOpenEnrollmentWizard}
+          hasMembership={hasMembership}
+          membershipSelected={Boolean(form.customer_membership_id)}
           // Only an intro that can still be booked covers this booking. An intro that was
           // bought and already taken (e.g. completed weeks ago) does not, so that student
           // still gets the "no package — nothing is charged" warning like anyone else.

@@ -11,7 +11,10 @@ import {
   ExternalLink,
   AlertCircle,
   CheckCircle2,
+  Send,
 } from "lucide-react";
+import SendLessonListDialog from "@/components/customers/SendLessonListDialog";
+import { upcomingLessonsToSend } from "@/lib/lessonListMessage";
 import api from "@/lib/api";
 import { formatDate } from "@/lib/utils";
 import { formatStudioDate, formatStudioTime } from "@/lib/studioLocalDate";
@@ -148,6 +151,7 @@ export default function MiniStudentPanel({
   const [appointments, setAppointments] = useState([]);
   const [loadingAppts, setLoadingAppts] = useState(false);
   const [apptView, setApptView] = useState("upcoming"); // "upcoming" | "past"
+  const [sendListOpen, setSendListOpen] = useState(false);
   const [showGroups, setShowGroups] = useState(false);
 
   const [newNoteText, setNewNoteText] = useState("");
@@ -1263,7 +1267,26 @@ export default function MiniStudentPanel({
                 >
                   Groups
                 </button>
+                {apptView === "upcoming" && upcomingLessonsToSend(visibleAppts).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSendListOpen(true)}
+                    className="ml-auto flex items-center gap-1 rounded-md px-2 text-[11px] font-medium text-brand hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Send className="h-3 w-3" />
+                    Send schedule
+                  </button>
+                )}
               </div>
+              <SendLessonListDialog
+                open={sendListOpen}
+                onClose={() => setSendListOpen(false)}
+                customer={customer}
+                lessons={visibleAppts}
+                timezone={studioTz}
+                leadId={leadId}
+                onSent={(ch) => (ch === "sms" ? loadSmsHistory({ silent: true }) : loadEmailHistory({ silent: true }))}
+              />
 
               {/* Lessons this student has booked with nothing paying for them.
                   Counted across the whole list, not just the current filter, so

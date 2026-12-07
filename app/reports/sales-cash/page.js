@@ -11,6 +11,7 @@ export default function SalesCashReportPage() {
       subtitle="New sales, payments, tips, and refunds"
       columns={SALES_CASH_COLUMNS}
       showLeadSource={false}
+      searchPlaceholder="Search student, program, type, method or amount…"
       TableComponent={SalesCashTable}
       drillTitle="Transaction Detail"
       summaryKeys={[

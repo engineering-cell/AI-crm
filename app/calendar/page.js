@@ -1009,8 +1009,30 @@ function getTooltipEl() {
       line-height: 1.5;
     `;
     document.body.appendChild(_tooltipEl);
+    installTooltipSafetyNet();
   }
   return _tooltipEl;
+}
+
+// The element whose hover opened the tooltip. mouseleave alone is not reliable:
+// when a click re-renders/unmounts the card or an overlay (side panel, dialog)
+// covers it, mouseleave never fires and the tooltip would stay stuck on screen.
+let _tooltipAnchor = null;
+
+function installTooltipSafetyNet() {
+  const hide = () => hideEventTooltip();
+  document.addEventListener(
+    "mouseover",
+    (e) => {
+      if (!_tooltipEl || _tooltipEl.style.display === "none") return;
+      if (!_tooltipAnchor || !_tooltipAnchor.isConnected || !_tooltipAnchor.contains(e.target)) hide();
+    },
+    true
+  );
+  document.addEventListener("pointerdown", hide, true);
+  document.addEventListener("scroll", hide, true);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") hide(); }, true);
+  window.addEventListener("blur", hide);
 }
 
 function showGroupEventTooltip(e, props, raw) {
@@ -1190,6 +1212,7 @@ function showTodoTooltip(e, props, raw) {
 
 function showEventTooltip(e, props) {
   const tip = getTooltipEl();
+  _tooltipAnchor = e.currentTarget instanceof Element ? e.currentTarget : null;
   const raw = props.raw || {};
 
   // Group classes get their own roster-style tooltip.
@@ -1383,8 +1406,8 @@ function positionTooltip(e) {
 }
 
 function hideEventTooltip() {
-  const tip = getTooltipEl();
-  tip.style.display = "none";
+  _tooltipAnchor = null;
+  if (_tooltipEl) _tooltipEl.style.display = "none";
 }
 
 /** Timed event card: title/customer, teacher, time, sessions, Paid/Unpaid, group student count. */

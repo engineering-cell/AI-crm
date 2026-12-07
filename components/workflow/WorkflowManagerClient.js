@@ -13,6 +13,7 @@ import GlobalLoader from '@/components/shared/GlobalLoader'
 import WorkflowCard from '@/components/workflow/WorkflowCard'
 import ConfirmDeleteWorkflowDialog from '@/components/workflow/ConfirmDeleteWorkflowDialog'
 import SetWorkflowScopeDialog from '@/components/workflow/SetWorkflowScopeDialog'
+import ManageWorkflowContactsDialog from '@/components/workflow/ManageWorkflowContactsDialog'
 import { buildDuplicateWorkflowPayload } from '@/lib/workflow-normalize'
 
 function parseWorkflowListResponse(data) {
@@ -84,6 +85,9 @@ export default function WorkflowManagerClient({ detailPathBase = '/ai-automation
   const [scopeTarget, setScopeTarget] = useState(null)
   const [scopeMode, setScopeMode] = useState('promote')
   const [scopeBusy, setScopeBusy] = useState(false)
+
+  const [contactsDialogOpen, setContactsDialogOpen] = useState(false)
+  const [contactsWorkflow, setContactsWorkflow] = useState(null)
 
   const loadWorkflows = async () => {
     setLoadingList(true)
@@ -339,6 +343,10 @@ export default function WorkflowManagerClient({ detailPathBase = '/ai-automation
               onSetActivation={setActivation}
               onToggleStatus={onToggleStatus}
               onToggleFavorite={toggleFavorite}
+              onManageContacts={(wfRow) => {
+                setContactsWorkflow(wfRow)
+                setContactsDialogOpen(true)
+              }}
               duplicating={duplicatingId === (wf?._id || wf?.id)}
               busy={actionId === (wf?._id || wf?.id)}
               detailPathBase={detailPathBase}
@@ -482,6 +490,15 @@ export default function WorkflowManagerClient({ detailPathBase = '/ai-automation
           setScopeTarget(null)
         }}
         onConfirm={confirmScope}
+      />
+
+      <ManageWorkflowContactsDialog
+        open={contactsDialogOpen}
+        workflow={contactsWorkflow}
+        onClose={() => {
+          setContactsDialogOpen(false)
+          setContactsWorkflow(null)
+        }}
       />
     </div>
   )

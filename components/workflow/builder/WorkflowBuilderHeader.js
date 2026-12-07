@@ -10,6 +10,7 @@ import {
   Save,
   Send,
   Undo2,
+  Users,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useWorkflowBuilderStore } from '@/components/workflow/builder/workflowBuilderStore'
@@ -17,7 +18,14 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import Switch from '@/components/ui/switch'
 
-export default function WorkflowBuilderHeader({ onSave, onPublish, saving = false, readOnly = false }) {
+export default function WorkflowBuilderHeader({
+  onSave,
+  onPublish,
+  onManageContacts,
+  saving = false,
+  readOnly = false,
+}) {
+  const workflowId = useWorkflowBuilderStore((s) => s.workflowId)
   const workflowName = useWorkflowBuilderStore((s) => s.workflowName)
   const setWorkflowName = useWorkflowBuilderStore((s) => s.setWorkflowName)
   const zoom = useWorkflowBuilderStore((s) => s.zoom)
@@ -85,6 +93,20 @@ export default function WorkflowBuilderHeader({ onSave, onPublish, saving = fals
               Live
             </span>
           )}
+
+          {workflowId && onManageContacts ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="hidden h-9 gap-1.5 sm:inline-flex"
+              onClick={onManageContacts}
+              title="Manage contacts"
+            >
+              <Users className="h-3.5 w-3.5" />
+              Contacts
+            </Button>
+          ) : null}
 
           {!readOnly ? (
             <Button type="button" variant="outline" size="sm" className="hidden h-9 gap-1.5 sm:inline-flex" onClick={resetToBlank} title="Clear canvas">

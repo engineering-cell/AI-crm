@@ -1,7 +1,7 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { Copy, Heart, Loader2, Pencil, Star, Trash2, Workflow } from 'lucide-react'
+import { Copy, Heart, Loader2, Pencil, Star, Trash2, Users, Workflow } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import Switch from '@/components/ui/switch'
@@ -58,6 +58,7 @@ export default function WorkflowCard({
   onSetActivation,
   onToggleStatus,
   onToggleFavorite,
+  onManageContacts,
   duplicating = false,
   busy = false,
   detailPathBase = '/ai-automation/workflows',
@@ -226,6 +227,20 @@ export default function WorkflowCard({
             </Button>
           ) : null}
         </div>
+
+        {onManageContacts ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="mt-2 w-full"
+            disabled={disabled}
+            onClick={() => onManageContacts?.(workflow)}
+          >
+            <Users className="mr-1.5 h-3.5 w-3.5" />
+            Manage contacts
+          </Button>
+        ) : null}
 
         {canManageDefaults && isOwn ? (
           <Button

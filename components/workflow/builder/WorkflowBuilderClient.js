@@ -15,6 +15,7 @@ import WorkflowBuilderPropertiesPanel from '@/components/workflow/builder/Workfl
 import WorkflowBuilderSidebar from '@/components/workflow/builder/WorkflowBuilderSidebar'
 import WorkflowStepGuide from '@/components/workflow/builder/WorkflowStepGuide'
 import PublishWorkflowDialog from '@/components/workflow/builder/PublishWorkflowDialog'
+import ManageWorkflowContactsDialog from '@/components/workflow/ManageWorkflowContactsDialog'
 import { useWorkflowBuilderStore } from '@/components/workflow/builder/workflowBuilderStore'
 import {
   graphToWorkflowPayload,
@@ -52,6 +53,8 @@ export default function WorkflowBuilderClient() {
   const [publishOpen, setPublishOpen] = useState(false)
   const [readOnly, setReadOnly] = useState(false)
   const [workflowScope, setWorkflowScope] = useState(null)
+  const [contactsOpen, setContactsOpen] = useState(false)
+  const workflowId = useWorkflowBuilderStore((s) => s.workflowId)
 
   const [dynamicLists, setDynamicLists] = useState([])
   const { forms, reasons } = useWorkflowOptions(true)
@@ -320,11 +323,19 @@ export default function WorkflowBuilderClient() {
     [persist]
   )
 
+  const triggerNode = nodes?.find((n) => n.data?.category === 'trigger')
+  const contactsEntityType =
+    triggerNode?.data?.config?.entityType === 'customer' ? 'customer' : 'lead'
+  const contactsWorkflow = workflowId
+    ? { _id: workflowId, name: workflowName, entityType: contactsEntityType }
+    : null
+
   return (
     <div className="flex h-[calc(100vh-5.5rem)] min-h-[560px] flex-col overflow-hidden rounded-2xl border border-border/80 bg-card shadow-[0_8px_30px_rgba(15,23,42,0.06)] md:h-[calc(100vh-6rem)]">
       <WorkflowBuilderHeader
         onSave={handleSave}
         onPublish={handlePublishClick}
+        onManageContacts={workflowId ? () => setContactsOpen(true) : undefined}
         saving={saving}
         readOnly={readOnly}
       />
@@ -341,6 +352,11 @@ export default function WorkflowBuilderClient() {
           isFavorite,
           workflowScope,
         }}
+      />
+      <ManageWorkflowContactsDialog
+        open={contactsOpen}
+        workflow={contactsWorkflow}
+        onClose={() => setContactsOpen(false)}
       />
       <WorkflowStepGuide
         activeCategory={guidedCategory}

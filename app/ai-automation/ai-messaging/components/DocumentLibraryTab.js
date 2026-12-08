@@ -9,6 +9,7 @@ import SearchInput from '@/components/ui/search-input'
 import { Textarea } from '@/components/ui/textarea'
 import { cn, formatDate } from '@/lib/utils'
 import api from '@/lib/api'
+import SharedRecordWarningBanner, { shareInfo } from '@/components/shared/SharedRecordWarningBanner'
 import { getToken } from '@/lib/auth'
 import { useToast, toast as pushToast } from '@/components/ui/toast'
 import {
@@ -93,7 +94,7 @@ function DocumentDialog({ open, onClose, doc, endpoint, entityLabel, onRefresh, 
     setFile(f)
   }
 
-  async function save() {
+  async function save(saveFor) {
     if (!name.trim()) {
       toast.error({ title: 'Validation', message: 'Name is required' })
       return
@@ -114,6 +115,7 @@ function DocumentDialog({ open, onClose, doc, endpoint, entityLabel, onRefresh, 
           name: name.trim(),
           description: description.trim(),
           ...toLocationPayload(locationID),
+          ...(saveFor ? { saveFor } : {}),
         })
       } else {
         const fd = new FormData()
@@ -196,11 +198,26 @@ function DocumentDialog({ open, onClose, doc, endpoint, entityLabel, onRefresh, 
           )}
         </div>
 
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={loading}>Cancel</Button>
-          <Button variant="gradient" onClick={save} disabled={loading}>
-            {loading ? 'Saving…' : isEdit ? 'Save' : 'Upload'}
-          </Button>
+        <DialogFooter className="flex-col items-stretch gap-3 sm:items-stretch">
+          {isEdit && shareInfo(doc).global && <SharedRecordWarningBanner mode="locked" />}
+          {isEdit && shareInfo(doc).shared && !shareInfo(doc).global && (
+            <SharedRecordWarningBanner
+              studios={shareInfo(doc).studios}
+              allStudios={shareInfo(doc).allStudios}
+              mode="choice"
+              saving={loading}
+              onSaveAll={() => save('all')}
+              onSaveCopy={() => save('studio')}
+            />
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={onClose} disabled={loading}>Cancel</Button>
+            {!(isEdit && shareInfo(doc).shared && !shareInfo(doc).global) && (
+              <Button variant="gradient" onClick={() => save()} disabled={loading}>
+                {loading ? 'Saving…' : isEdit ? 'Save' : 'Upload'}
+              </Button>
+            )}
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -11,6 +11,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import LoadingSpinner from '@/components/shared/LoadingSpinner'
 import { useToast } from '@/components/ui/toast'
 import api from '@/lib/api'
+import SharedRecordWarningBanner, { shareInfo } from '@/components/shared/SharedRecordWarningBanner'
 import { cn } from '@/lib/utils'
 import EmailHtmlPanel from './EmailHtmlPanel'
 import EmailPreviewFrame from './EmailPreviewFrame'
@@ -38,6 +39,7 @@ export default function EmailTemplateEditorDialog({
   const [code, setCode] = useState('')
   const [body, setBody] = useState('')
   const [htmlBody, setHtmlBody] = useState('')
+  const [emailRecord, setEmailRecord] = useState(null)
   const htmlBodyRef = useRef(htmlBody)
   htmlBodyRef.current = htmlBody
   const [editTab, setEditTab] = useState('visual')
@@ -68,6 +70,7 @@ export default function EmailTemplateEditorDialog({
         return
       }
       const email = templateResult.data
+      setEmailRecord(email || null)
       setSubject(String(email?.subject || ''))
       setCategoryId(getTemplateCategoryId(email))
       setCode(String(email?.code || ''))
@@ -90,7 +93,7 @@ export default function EmailTemplateEditorDialog({
 
   const meta = useMemo(() => ({ bodyChars: String(body || '').length }), [body])
 
-  const save = async () => {
+  const save = async (saveFor) => {
     if (!templateId) return
     if (!String(subject || '').trim()) {
       toast.error({ title: 'Missing name', message: 'Template name is required.' })
@@ -115,6 +118,7 @@ export default function EmailTemplateEditorDialog({
         categoryID: categoryId,
         body: String(body || '').trim() || null,
         htmlBody: htmlToSave,
+        ...(saveFor ? { saveFor } : {}),
       })
       if (!result.success) {
         toast.error({ title: 'Update failed', message: result.error || 'Could not update email.' })
@@ -201,18 +205,38 @@ export default function EmailTemplateEditorDialog({
               />
             ) : null}
 
-            <Button
-              variant="gradient"
-              size="sm"
-              onClick={save}
-              disabled={saving || loading || !!error}
-              className="h-8 shrink-0"
-            >
-              <Send className="h-3.5 w-3.5 sm:mr-1.5" />
-              <span className="hidden sm:inline">{saving ? 'Saving…' : 'Save'}</span>
-            </Button>
+            {!(shareInfo(emailRecord).shared && !shareInfo(emailRecord).global) && (
+              <Button
+                variant="gradient"
+                size="sm"
+                onClick={() => save()}
+                disabled={saving || loading || !!error}
+                className="h-8 shrink-0"
+              >
+                <Send className="h-3.5 w-3.5 sm:mr-1.5" />
+                <span className="hidden sm:inline">{saving ? 'Saving…' : 'Save'}</span>
+              </Button>
+            )}
           </div>
         </CardHeader>
+
+        {shareInfo(emailRecord).global && (
+          <div className="px-3 pt-3">
+            <SharedRecordWarningBanner mode="locked" />
+          </div>
+        )}
+        {shareInfo(emailRecord).shared && !shareInfo(emailRecord).global && (
+          <div className="px-3 pt-3">
+            <SharedRecordWarningBanner
+              studios={shareInfo(emailRecord).studios}
+              allStudios={shareInfo(emailRecord).allStudios}
+              mode="choice"
+              saving={saving}
+              onSaveAll={() => save('all')}
+              onSaveCopy={() => save('studio')}
+            />
+          </div>
+        )}
 
         <CardContent
           className="flex-1 min-h-0 flex flex-col px-3 pt-2 pb-3 overflow-hidden bg-muted/40"

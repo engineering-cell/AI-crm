@@ -25,6 +25,7 @@ import { dateInputToISO, todayDateInput } from '@/lib/studioLocalDate'
 import { toast } from '@/components/ui/toast'
 import GlobalLoader from '@/components/shared/GlobalLoader'
 import LocationSelector from '@/components/shared/LocationSelector'
+import SharedRecordWarningBanner, { shareInfo } from '@/components/shared/SharedRecordWarningBanner'
 import SavedCardField from '@/components/payments/SavedCardField'
 import CheckNumberField from '@/components/payments/CheckNumberField'
 import TerminalDeviceField, { terminalTipPayload } from '@/components/payments/TerminalDeviceField'
@@ -140,6 +141,12 @@ function ProductDialog({ open, onClose, product, onRefresh }) {
       <DialogContent>
         <DialogHeader><DialogTitle>{isEdit ? 'Edit Product' : 'Add Product'}</DialogTitle></DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4 py-2">
+          {isEdit && (
+            <SharedRecordWarningBanner
+              studios={shareInfo(product).studios}
+              allStudios={shareInfo(product).allStudios}
+            />
+          )}
           <div className="flex flex-col gap-1.5">
             <Label>Location</Label>
             <LocationSelector value={form.locationID} onChange={(ids) => setForm((f) => ({ ...f, locationID: ids }))} multiple={true} />
@@ -272,6 +279,12 @@ function EventTypeDialog({ open, onClose, eventType, onRefresh }) {
       <DialogContent>
         <DialogHeader><DialogTitle>{isEdit ? 'Edit Event Type' : 'Add Event Type'}</DialogTitle></DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4 py-2">
+          {isEdit && (
+            <SharedRecordWarningBanner
+              studios={shareInfo(eventType).studios}
+              allStudios={shareInfo(eventType).allStudios}
+            />
+          )}
           <div className="flex flex-col gap-1.5">
             <Label>Location</Label>
             <LocationSelector value={form.locationID} onChange={(ids) => setForm((f) => ({ ...f, locationID: ids }))} multiple={true} />

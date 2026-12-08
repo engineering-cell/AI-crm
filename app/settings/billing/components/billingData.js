@@ -104,7 +104,15 @@ export const INVOICES = [
 ]
 
 export function formatMoney(value) {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(value)
+  // Show cents whenever the value has them; rounding to whole dollars made rows
+  // like 122.50 + 122.50 + 100 display as $123 + $123 + $100 with a $345 total.
+  const hasCents = !Number.isInteger(Number(value))
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: hasCents ? 2 : 0,
+    maximumFractionDigits: 2,
+  }).format(value)
 }
 
 export function formatDate(value) {

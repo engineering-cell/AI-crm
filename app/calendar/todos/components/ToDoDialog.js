@@ -14,6 +14,7 @@ import { Label } from '@/components/ui/label'
 import api from '@/lib/api'
 import { toast } from '@/components/ui/toast'
 import LocationSelector from '@/components/shared/LocationSelector'
+import SharedRecordWarningBanner, { shareInfo } from '@/components/shared/SharedRecordWarningBanner'
 import Switch from '@/components/ui/switch'
 
 const EMPTY_FORM = {
@@ -97,6 +98,12 @@ export default function ToDoDialog({ open, onClose, todo, onRefresh }) {
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-4 py-2">
+          {isEdit && (
+            <SharedRecordWarningBanner
+              studios={shareInfo(todo).studios}
+              allStudios={shareInfo(todo).allStudios}
+            />
+          )}
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="todo-name">Name</Label>
             <Input

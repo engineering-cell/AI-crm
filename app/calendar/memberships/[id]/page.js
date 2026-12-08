@@ -13,6 +13,7 @@ import api from '@/lib/api'
 import { toast } from '@/components/ui/toast'
 import GlobalLoader from '@/components/shared/GlobalLoader'
 import LocationSelector from '@/components/shared/LocationSelector'
+import SharedRecordWarningBanner from '@/components/shared/SharedRecordWarningBanner'
 import { cn } from '@/lib/utils'
 
 function randomColor() {
@@ -70,6 +71,8 @@ export default function MembershipEditPage() {
   const [price, setPrice] = useState('')
   const [autoRenew, setAutoRenew] = useState(true)
   const [isActive, setIsActive] = useState(true)
+  const [sharedStudios, setSharedStudios] = useState([])
+  const [sharedWithAll, setSharedWithAll] = useState(false)
 
   useEffect(() => {
     Promise.all([
@@ -99,6 +102,8 @@ export default function MembershipEditPage() {
         setPrice(m.price ?? '')
         setAutoRenew(m.autoRenew !== false)
         setIsActive(m.isActive !== false)
+        setSharedStudios(Array.isArray(m.sharedWithStudios) ? m.sharedWithStudios : [])
+        setSharedWithAll(Boolean(m.sharedWithAllStudios))
         if (m.services?.length) {
           const codes = new Set(m.services.map((s) => s.serviceCode))
           const sels = {}
@@ -254,6 +259,12 @@ export default function MembershipEditPage() {
         </div>
 
         {/* Membership details card */}
+        {!isNew && (sharedStudios.length > 0 || sharedWithAll) && (
+          <div className="mb-4">
+            <SharedRecordWarningBanner studios={sharedStudios} allStudios={sharedWithAll} />
+          </div>
+        )}
+
         <div className="rounded-xl border border-border bg-card p-6 mb-6">
           <h2 className="text-sm font-semibold text-foreground mb-4">Membership Details</h2>
           <div className="grid grid-cols-2 gap-4">

@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import LoadingSpinner from '@/components/shared/LoadingSpinner'
 import { useToast } from '@/components/ui/toast'
 import api from '@/lib/api'
+import SharedRecordWarningBanner, { shareInfo } from '@/components/shared/SharedRecordWarningBanner'
 import { previewMessage } from './constants'
 
 export default function SmsTemplateEditorDialog({ open, onClose, templateId, onSaved }) {
@@ -49,11 +50,14 @@ export default function SmsTemplateEditorDialog({ open, onClose, templateId, onS
     return { chars, parts }
   }, [message])
 
-  const save = async () => {
+  const save = async (saveFor) => {
     if (!templateId) return
     setSaving(true)
     try {
-      const result = await api.patch(`/api/smsBuilder/${templateId}`, { message: String(message || '') })
+      const result = await api.patch(`/api/smsBuilder/${templateId}`, {
+        message: String(message || ''),
+        ...(saveFor ? { saveFor } : {}),
+      })
       if (!result.success) {
         toast.error({ title: 'Update failed', message: result.error || 'Could not update template.' })
         return
@@ -115,13 +119,27 @@ export default function SmsTemplateEditorDialog({ open, onClose, templateId, onS
               <p className="text-sm text-foreground whitespace-pre-wrap">{previewMessage(message)}</p>
             </div>
 
+            {shareInfo(sms).global && <SharedRecordWarningBanner mode="locked" />}
+            {shareInfo(sms).shared && !shareInfo(sms).global && (
+              <SharedRecordWarningBanner
+                studios={shareInfo(sms).studios}
+                allStudios={shareInfo(sms).allStudios}
+                mode="choice"
+                saving={saving}
+                onSaveAll={() => save('all')}
+                onSaveCopy={() => save('studio')}
+              />
+            )}
+
             <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
               <Button variant="outline" onClick={onClose} disabled={saving}>
                 Cancel
               </Button>
-              <Button variant="gradient" onClick={save} disabled={saving}>
-                {saving ? 'Saving…' : 'Save changes'}
-              </Button>
+              {!(shareInfo(sms).shared && !shareInfo(sms).global) && (
+                <Button variant="gradient" onClick={() => save()} disabled={saving}>
+                  {saving ? 'Saving…' : 'Save changes'}
+                </Button>
+              )}
             </div>
           </div>
         )}

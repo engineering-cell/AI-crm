@@ -25,6 +25,7 @@ import GlobalLoader from '@/components/shared/GlobalLoader'
 import { getCurrentUser, getEffectiveBranch } from '@/lib/auth'
 import { canManageDefaultWorkflows, hasPermission, isSuperAdmin } from '@/lib/permissions'
 import LocationSelector, { ALL_BRANCHES_VALUE } from '@/components/shared/LocationSelector'
+import SharedRecordWarningBanner, { shareInfo } from '@/components/shared/SharedRecordWarningBanner'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import SetTemplateScopeDialog from '@/components/templates/SetTemplateScopeDialog'
 import {
@@ -1377,6 +1378,7 @@ function FormsPageInner() {
   }) // 'all' | string[]
 
   const [editingFormId, setEditingFormId] = useState(null)
+  const [editingFormShare, setEditingFormShare] = useState({ shared: false, studios: [], allStudios: false, global: false })
   const [savingForm, setSavingForm] = useState(false)
   // Delete
   const [deletingFormId, setDeletingFormId] = useState(null)
@@ -1670,7 +1672,7 @@ function FormsPageInner() {
     })
   }, [formFields])
 
-  const saveForm = async () => {
+  const saveForm = async (saveFor) => {
     if (!formName.trim()) {
       toast.error({ title: 'Name required', message: 'Please enter a form name before saving.' })
       return
@@ -1735,6 +1737,7 @@ function FormsPageInner() {
         htmlCode,
         allLocations,
         locationID: allLocations ? [] : locationValue.map(String),
+        ...(editingFormId && saveFor ? { saveFor } : {}),
       }
 
       const result = editingFormId
@@ -2069,6 +2072,7 @@ function FormsPageInner() {
       const htmlCode = full?.htmlCode || ''
 
       setEditingFormId(full?._id || form?._id || null)
+      setEditingFormShare(shareInfo(full))
       setFormName(full?.name || form?.name || '')
       setFormDescription(full?.description || form?.description || '')
 
@@ -4012,9 +4016,23 @@ ${getFormPhoneExportRuntimeScript()}
                             Remove invalid phone fields
                           </Button>
                         ) : null}
-                        <Button variant="gradient" size="sm" onClick={saveForm} disabled={savingForm}>
-                          {savingForm ? 'Saving…' : (editingFormId ? 'Update Form' : 'Save Form')}
-                        </Button>
+                        {editingFormId && editingFormShare.global && (
+                          <SharedRecordWarningBanner mode="locked" />
+                        )}
+                        {editingFormId && editingFormShare.shared && !editingFormShare.global ? (
+                          <SharedRecordWarningBanner
+                            studios={editingFormShare.studios}
+                            allStudios={editingFormShare.allStudios}
+                            mode="choice"
+                            saving={savingForm}
+                            onSaveAll={() => saveForm('all')}
+                            onSaveCopy={() => saveForm('studio')}
+                          />
+                        ) : (
+                          <Button variant="gradient" size="sm" onClick={() => saveForm()} disabled={savingForm}>
+                            {savingForm ? 'Saving…' : (editingFormId ? 'Update Form' : 'Save Form')}
+                          </Button>
+                        )}
                       </div>
                     </div>
                   </CardHeader>

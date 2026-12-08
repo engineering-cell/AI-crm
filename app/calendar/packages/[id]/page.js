@@ -12,6 +12,7 @@ import api from '@/lib/api'
 import { toast } from '@/components/ui/toast'
 import GlobalLoader from '@/components/shared/GlobalLoader'
 import LocationSelector from '@/components/shared/LocationSelector'
+import SharedRecordWarningBanner from '@/components/shared/SharedRecordWarningBanner'
 import { cn } from '@/lib/utils'
 import { formatStudioTime, formatStudioDate } from '@/lib/studioLocalDate'
 
@@ -306,6 +307,8 @@ export default function PackageEditPage() {
   const [totalDays, setTotalDays] = useState('')
   const [isActive, setIsActive] = useState(true)
   const [services, setServices] = useState([emptyService()])
+  const [sharedStudios, setSharedStudios] = useState([])
+  const [sharedWithAll, setSharedWithAll] = useState(false)
 
   const loadPackage = useCallback(async () => {
     setLoading(true)
@@ -334,6 +337,8 @@ export default function PackageEditPage() {
             ? pkg.services.map((s) => ({ ...s, _id: s._id || `svc-${Math.random()}` }))
             : [emptyService()]
         )
+        setSharedStudios(Array.isArray(pkg.sharedWithStudios) ? pkg.sharedWithStudios : [])
+        setSharedWithAll(Boolean(pkg.sharedWithAllStudios))
       } else {
         toast.error('Failed to load package', { description: result.error })
         router.push('/settings/setup?tab=packages')
@@ -500,6 +505,12 @@ export default function PackageEditPage() {
         {(isNew || activeTab === 'details') && <>
 
         {/* Package details card */}
+        {!isNew && (sharedStudios.length > 0 || sharedWithAll) && (
+          <div className="mb-4">
+            <SharedRecordWarningBanner studios={sharedStudios} allStudios={sharedWithAll} />
+          </div>
+        )}
+
         <div className="rounded-xl border border-border bg-card p-6 mb-6">
           <h2 className="text-sm font-semibold text-foreground mb-4">Package Details</h2>
           <div className="grid grid-cols-2 gap-4">

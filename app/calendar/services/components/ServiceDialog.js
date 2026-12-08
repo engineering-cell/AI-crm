@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import api from "@/lib/api";
 import { toast } from "@/components/ui/toast";
 import LocationSelector from "@/components/shared/LocationSelector";
+import SharedRecordWarningBanner, { shareInfo } from "@/components/shared/SharedRecordWarningBanner";
 
 const SERVICE_TYPES = [
   { value: "private", label: "Private" },
@@ -205,6 +206,12 @@ export default function ServiceDialog({ open, onClose, service, onRefresh, defau
 
         <form onSubmit={handleSubmit} className="py-2">
           <div className="flex flex-col gap-4">
+            {isEdit && (
+              <SharedRecordWarningBanner
+                studios={shareInfo(service).studios}
+                allStudios={shareInfo(service).allStudios}
+              />
+            )}
             <div className="grid grid-cols-2 gap-4">
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="svc-name">Service Name *</Label>

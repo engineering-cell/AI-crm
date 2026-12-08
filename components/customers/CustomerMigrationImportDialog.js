@@ -181,6 +181,7 @@ export default function CustomerMigrationImportDialog({
         memberships: prev?.memberships || [],
         lessons: prev?.lessons || [],
         payments: prev?.payments || [],
+        purchases: prev?.purchases || [],
         fileNames: prev?.fileNames || [],
       }
       next[which] = rows
@@ -251,13 +252,14 @@ export default function CustomerMigrationImportDialog({
         memberships: split.memberships,
         lessons: split.lessons,
         payments: split.payments,
+        purchases: split.purchases,
         fileNames: [...(prev?.fileNames || []).filter((n) => !n.startsWith('universal:')), `universal:${file.name}`],
       }))
       toast.success({
         title: 'File mapped',
         message: `${split.customers.length} customer row(s), ${split.enrollments.length} enrollment row(s)${
-          split.lessons.length || split.payments.length || split.memberships.length
-            ? `, ${[split.lessons.length && `${split.lessons.length} lesson(s)`, split.payments.length && `${split.payments.length} payment(s)`, split.memberships.length && `${split.memberships.length} membership(s)`].filter(Boolean).join(', ')}`
+          split.lessons.length || split.payments.length || split.memberships.length || split.purchases.length
+            ? `, ${[split.lessons.length && `${split.lessons.length} lesson(s)`, split.payments.length && `${split.payments.length} payment(s)`, split.memberships.length && `${split.memberships.length} membership(s)`, split.purchases.length && `${split.purchases.length} event/product row(s)`].filter(Boolean).join(', ')}`
             : ''
         }`,
       })
@@ -302,6 +304,7 @@ export default function CustomerMigrationImportDialog({
         memberships: parsed.memberships || [],
         lessons: parsed.lessons || [],
         payments: parsed.payments || [],
+        purchases: parsed.purchases || [],
       })
       if (!res.success) {
         toast.error({ title: 'Validation failed', message: res.error || 'Unable to reach the server' })
@@ -327,7 +330,7 @@ export default function CustomerMigrationImportDialog({
   // `subsetLegacyIDs`: null commits everything in `parsed`; an array commits
   // only those customers (+ their enrollments/lessons/payments/memberships)
   // — the trial batch, or "import the rest" after the trial's been reviewed.
-  const runCommit = async (subsetLegacyIDs = null) => {
+  const runCommit = async (subsetLegacyIDs = null, { rest = false } = {}) => {
     // Guard against calling commit with a subset that resolves to zero
     // customers (e.g. "import the rest" when the trial batch already
     // covered the whole file) — the backend correctly 400s on an empty
@@ -338,8 +341,10 @@ export default function CustomerMigrationImportDialog({
     }
     setBusy(true)
     try {
-      const isTrial = Array.isArray(subsetLegacyIDs)
-      const payload = isTrial ? filterRowsByCustomerIDs(parsed, subsetLegacyIDs) : parsed
+      // A subset is either the test batch or, after it, "import the rest".
+      const isSubset = Array.isArray(subsetLegacyIDs)
+      const isTrial = isSubset && !rest
+      const payload = isSubset ? filterRowsByCustomerIDs(parsed, subsetLegacyIDs) : parsed
 
       // Reconciliation must compare against rows that will actually import —
       // a row already flagged invalid in the preview (e.g. Balance Due doesn't
@@ -349,15 +354,17 @@ export default function CustomerMigrationImportDialog({
       // only applies cleanly to a non-trial (full) commit — a trial batch's
       // own totals are compared to the old system's later, at go-live.
       const invalidEnrollmentRows = new Set(
-        (preview?.rowErrors || []).filter((e) => e.sheet === 'enrollments').map((e) => e.rowIndex),
+        // Warnings (⚠️) don't stop a line importing, so its numbers still count —
+        // same as the payments filter below.
+        (preview?.rowErrors || []).filter((e) => e.sheet === 'enrollments' && e.severity !== 'warning').map((e) => e.rowIndex),
       )
-      const enrollmentsForTotals = isTrial
+      const enrollmentsForTotals = isSubset
         ? payload.enrollments
         : (parsed.enrollments || []).filter((_, i) => !invalidEnrollmentRows.has(i))
       const invalidPaymentRows = new Set(
         (preview?.rowErrors || []).filter((e) => e.sheet === 'payments' && e.severity !== 'warning').map((e) => e.rowIndex),
       )
-      const paymentsForTotals = isTrial
+      const paymentsForTotals = isSubset
         ? payload.payments
         : (parsed.payments || []).filter((_, i) => !invalidPaymentRows.has(i))
       const sheetTotals = computeSheetTotals(enrollmentsForTotals, payload.customers || [], paymentsForTotals)
@@ -368,13 +375,18 @@ export default function CustomerMigrationImportDialog({
         memberships: payload.memberships || [],
         lessons: payload.lessons || [],
         payments: payload.payments || [],
-        sourceFileNames: isTrial ? [...(parsed.fileNames || []), '(test-10 batch)'] : parsed.fileNames,
+        purchases: payload.purchases || [],
+        sourceFileNames: isTrial
+          ? [...(parsed.fileNames || []), '(test-10 batch)']
+          : rest
+            ? [...(parsed.fileNames || []), '(rest after test-10 batch)']
+            : parsed.fileNames,
         sheetTotals,
         // Rule 5's override path is audited, not silent — recorded on the
         // ImportBatch whenever the operator proceeded past a totals mismatch.
         // Only meaningful for the full commit — the trial batch is reviewed
         // by hand, not against the totals gate.
-        ...(!isTrial && totalsEntered && !totalsMatch
+        ...(!isSubset && totalsEntered && !totalsMatch
           ? { totalsOverride: { oldSystemTotals, computedTotals: overallTotals, reason: mismatchOverrideReason.trim() } }
           : {}),
       })
@@ -625,12 +637,14 @@ export default function CustomerMigrationImportDialog({
                   <div>
                     <label className="block text-sm font-medium mb-2">
                       Upload your file (CSV or Excel) — one sheet with everything: customers, packages
-                      {importLevel === IMPORT_LEVELS.HISTORY ? ', lessons, payments' : ''}, memberships
+                      {importLevel === IMPORT_LEVELS.HISTORY ? ', lessons, payments' : ''}, memberships, events &amp; products
                     </label>
                     <p className="text-xs text-muted-foreground mb-2">
                       Whatever your old system exports is fine — the app maps the columns on the next screen. A customer's row and their package{importLevel === IMPORT_LEVELS.HISTORY ? '/lesson/payment' : ''}/membership rows can share one file; we match them by email/phone and Program Name, not an ID you have to invent.
                       A package with only one service fits entirely on one row; if it has more than one (e.g. "12 privates + 2 parties"), list the extra ones in the <strong>Additional Services</strong> column as <code>code:sessionsTotal:sessionsTaken</code>, separated by <code>;</code> — still just one row.
                       To add a Membership for a customer, fill in the <strong>Membership Plan Name</strong> and its columns on any row for that same email/phone.
+                      To add someone to an Event or Product, fill in <strong>Event Name</strong> (plus Event Product Name, Event Quantity, Event Unit Price, Event Amount Paid, etc.) on a row for that email/phone; rows with the same Event Name and Event Purchase Date become one purchase with one line per product (a row with Event Purchase Date left blank joins the purchase above it). Event types and products not yet in your catalog are created.{' '}
+                      <strong>Status</strong> can be any customer status — Active, Inactive, Archived, Group Only, Trial Scheduled, Trial Unscheduled, Trial No-Show or No Sale.
                       For a spouse/family member who's also a customer: give them their own full row (name, email/phone, studio, consent flags — same as anyone else), then on EITHER their row or the other person's row, fill in <strong>Partner Email</strong>/<strong>Partner Phone</strong> pointing at the other one. There's no separate "partner name" column — their name comes from their own row.
                     </p>
                     <div className="flex items-center gap-2">
@@ -653,7 +667,8 @@ export default function CustomerMigrationImportDialog({
                         {parsed.customers.length} customer row(s), {parsed.enrollments.length} enrollment row(s)
                         {parsed.memberships?.length ? `, ${parsed.memberships.length} membership row(s)` : ''}
                         {parsed.lessons?.length ? `, ${parsed.lessons.length} lesson row(s)` : ''}
-                        {parsed.payments?.length ? `, ${parsed.payments.length} payment row(s)` : ''} mapped
+                        {parsed.payments?.length ? `, ${parsed.payments.length} payment row(s)` : ''}
+                        {parsed.purchases?.length ? `, ${parsed.purchases.length} event/product row(s)` : ''} mapped
                       </p>
                     )}
                   </div>
@@ -802,6 +817,13 @@ export default function CustomerMigrationImportDialog({
                   <Stat label="Service rows" value={parsed?.services?.length || 0} />
                   <Stat label="Membership rows" value={parsed?.memberships?.length || 0} />
                   <Stat label="Lesson + Payment rows" value={(parsed?.lessons?.length || 0) + (parsed?.payments?.length || 0)} />
+                </div>
+              )}
+              {parsed?.purchases?.length > 0 && (
+                <div className="grid grid-cols-3 gap-3 text-sm">
+                  <Stat label="Event purchases" value={preview.purchasesCreated || 0} />
+                  <Stat label="New products" value={preview.productsCreated || 0} />
+                  <Stat label="New event types" value={preview.eventTypesCreated || 0} />
                 </div>
               )}
               {warningCount > 0 && (
@@ -1059,6 +1081,13 @@ export default function CustomerMigrationImportDialog({
                   <Stat label="Memberships created" value={commitResult.membershipsCreated} />
                 </div>
               )}
+              {(commitResult.purchasesCreated > 0 || commitResult.purchasesSkipped > 0) && (
+                <div className="grid grid-cols-3 gap-3 text-sm">
+                  <Stat label="Event purchases created" value={commitResult.purchasesCreated} />
+                  <Stat label="Event purchases skipped (already imported)" value={commitResult.purchasesSkipped} />
+                  <Stat label="Event payments recorded" value={commitResult.purchasePaymentsCreated} />
+                </div>
+              )}
               {(commitResult.walletCreditsCreated > 0 || commitResult.walletCreditsSkipped > 0) && (
                 <div className="grid grid-cols-3 gap-3 text-sm">
                   <Stat label="Wallet balances credited" value={commitResult.walletCreditsCreated} />
@@ -1177,7 +1206,7 @@ export default function CustomerMigrationImportDialog({
                 </Button>
                 {remainingCustomerKeys.length > 0 && (
                   <Button
-                    onClick={() => runCommit(remainingCustomerKeys)}
+                    onClick={() => runCommit(remainingCustomerKeys, { rest: true })}
                     disabled={busy || totalsGateBlocked}
                     variant="gradient"
                     title={totalsGateBlocked ? "Totals don't match the old system — fix the mismatch or type an override reason above" : undefined}

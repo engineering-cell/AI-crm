@@ -4654,15 +4654,25 @@ function EnrollmentsTab({
                             className={i > 0 ? "border-t border-border" : ""}
                           >
                             <td className="px-3 py-2">
-                              <input
-                                type="text"
-                                value={svc.serviceName}
-                                onChange={(e) =>
-                                  updateEnrSvc(i, "serviceName", e.target.value)
-                                }
-                                placeholder="Service name"
-                                className="h-7 w-36 rounded-md border border-border bg-background px-2 text-[11px] outline-none focus:border-primary"
-                              />
+                              {/* The name follows the line's service; see NewEnrollmentPackageInline. */}
+                              {svc.serviceCode ? (
+                                <span
+                                  className="block h-7 w-36 truncate px-2 text-[11px] leading-7"
+                                  title={svc.serviceName || svc.serviceCode}
+                                >
+                                  {svc.serviceName || svc.serviceCode}
+                                </span>
+                              ) : (
+                                <input
+                                  type="text"
+                                  value={svc.serviceName}
+                                  onChange={(e) =>
+                                    updateEnrSvc(i, "serviceName", e.target.value)
+                                  }
+                                  placeholder="Service name"
+                                  className="h-7 w-36 rounded-md border border-border bg-background px-2 text-[11px] outline-none focus:border-primary"
+                                />
+                              )}
                             </td>
                             <td className="px-3 py-2">
                               <input
@@ -7898,7 +7908,7 @@ function SectionIndex({ section, summary, onOpen, customerID }) {
             return {
               id: String(p._id),
               title: p.name,
-              sub: `Purchased ${formatDate(p.createdAt)}`,
+              sub: `Purchased ${formatDate(p.purchaseDate ?? p.createdAt)}`,
               value: due > 0 ? `${money(due)} due` : "Paid in full",
               hint: paymentStatusLabel(p.billingStatus),
               open: () => onOpen("purchases", { purchaseID: String(p._id) }),

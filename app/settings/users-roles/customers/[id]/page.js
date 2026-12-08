@@ -7898,7 +7898,7 @@ function SectionIndex({ section, summary, onOpen, customerID }) {
             return {
               id: String(p._id),
               title: p.name,
-              sub: `Purchased ${formatDate(p.createdAt)}`,
+              sub: `Purchased ${formatDate(p.purchaseDate ?? p.createdAt)}`,
               value: due > 0 ? `${money(due)} due` : "Paid in full",
               hint: paymentStatusLabel(p.billingStatus),
               open: () => onOpen("purchases", { purchaseID: String(p._id) }),

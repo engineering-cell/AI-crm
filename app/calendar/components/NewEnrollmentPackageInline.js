@@ -245,7 +245,7 @@ export default function NewEnrollmentPackageInline({
 
   useEffect(() => {
     api.get("/api/calendar-service?limit=200").then((res) => {
-      if (res.success && Array.isArray(res.data)) setCatalogServices(res.data);
+      if (res.success && Array.isArray(res.data)) setCatalogServices(res.data.filter((s) => s.isActive !== false));
     });
   }, []);
 

@@ -115,7 +115,7 @@ export default function CreateEnrollmentSheet({
         )
       }
       if (packagesRes?.success && Array.isArray(packagesRes.data)) {
-        setPackageTemplates(packagesRes.data)
+        setPackageTemplates(packagesRes.data.filter((p) => p.isActive !== false))
       }
     }
 

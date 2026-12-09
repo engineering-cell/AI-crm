@@ -39,7 +39,9 @@ export default function CancelLessonDialog({
 }) {
   const [reason, setReason] = useState('')
   const [notifyTeacher, setNotifyTeacher] = useState(false)
+  const [callbackDate, setCallbackDate] = useState('')
   const reasonId = useId()
+  const callbackId = useId()
   const titleId = useId()
 
   const { noShow, charged } = OUTCOMES[status]
@@ -68,6 +70,8 @@ export default function CancelLessonDialog({
     onConfirm({
       cancellationReason: reason.trim(),
       notifyTeacher: !noShow && notifyTeacher && !teacherHasNoPhone,
+      // Saved as each student's callback date, the same as the profile's "Callback date".
+      ...(!noShow && callbackDate ? { callbackDate } : {}),
     })
   }
 
@@ -143,6 +147,24 @@ export default function CancelLessonDialog({
                 Saved to the notes for {who}, with your name and the time.
               </p>
             </div>
+
+            {!noShow && (
+              <div className="space-y-2">
+                <label htmlFor={callbackId} className="block text-[13px] font-semibold text-foreground">
+                  Callback date <span className="font-normal text-muted-foreground">(optional)</span>
+                </label>
+                <input
+                  id={callbackId}
+                  type="date"
+                  value={callbackDate}
+                  onChange={(e) => setCallbackDate(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-border bg-background px-3 text-[13px] text-foreground outline-none focus:border-primary"
+                />
+                <p className="text-[12px] text-muted-foreground">
+                  Sets the callback date for {who}, the same as on their profile.
+                </p>
+              </div>
+            )}
 
             {!noShow && teacherName && (
               <div className="flex items-center justify-between gap-3 border-t border-border pt-4">

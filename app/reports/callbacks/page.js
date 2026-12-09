@@ -1,9 +1,9 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { useRouter } from 'next/navigation'
 import { readPersistedListState, usePersistListState } from '@/lib/hooks/useListStatePersistence'
 import { Phone, Mail, MessageSquare, PhoneCall, Users, UserPlus, AlarmClock, CalendarClock, CalendarCheck2 } from 'lucide-react'
+import Link from 'next/link'
 import MainLayout from '@/components/layout/MainLayout'
 import { Input } from '@/components/ui/input'
 import SearchInput from '@/components/ui/search-input'
@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/table'
 import LeadsDialog from '@/app/leads/components/LeadsDialog'
 import LeadCommunicationDialog from '@/components/leads/LeadCommunicationDialog'
+import CustomerCallbackSidebar from './components/CustomerCallbackSidebar'
 import LoadingSpinner from '@/components/shared/LoadingSpinner'
 import api from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -79,7 +80,6 @@ function SummaryCard({ label, value, icon: Icon, accent }) {
 }
 
 export default function CallbackReportPage() {
-  const router = useRouter()
   const { stages: stageOptions } = useLeadStages()
   const [persisted] = useState(() => readPersistedListState(CALLBACKS_LIST_STATE_KEY) || {})
   const [tab, setTab] = useState(persisted.tab || 'leads')
@@ -101,6 +101,7 @@ export default function CallbackReportPage() {
   const [summaryLoading, setSummaryLoading] = useState(true)
 
   const [viewLeadId, setViewLeadId] = useState(null)
+  const [viewCustomer, setViewCustomer] = useState(null) // report row being edited in place
   const [communication, setCommunication] = useState(null) // { lead, channel }
 
   useEffect(() => {
@@ -213,6 +214,12 @@ export default function CallbackReportPage() {
   useEffect(() => {
     fetchSummary()
   }, [fetchSummary])
+
+  // After a save the list reloads; keep the open panel on the fresh row so it shows the new date.
+  // A student who left the list (date cleared or moved out of range) keeps their last row.
+  useEffect(() => {
+    setViewCustomer((open) => (open ? rows.find((r) => r._id === open._id) || open : open))
+  }, [rows])
 
   const totalPages = Math.max(1, Math.ceil(total / ROWS_PER_PAGE))
 
@@ -418,9 +425,7 @@ export default function CallbackReportPage() {
                     key={row._id}
                     className="border-b border-border hover:bg-muted/30 transition-colors cursor-pointer last:border-0"
                     onClick={() =>
-                      tab === 'leads'
-                        ? setViewLeadId(row._id)
-                        : router.push(`/settings/users-roles/customers/${row._id}`)
+                      tab === 'leads' ? setViewLeadId(row._id) : setViewCustomer(row)
                     }
                   >
                     <TableCell className="py-3 px-4">
@@ -428,7 +433,17 @@ export default function CallbackReportPage() {
                         <div className="h-9 w-9 rounded-full bg-muted flex items-center justify-center text-sm font-medium text-muted-foreground shrink-0">
                           {row.name?.charAt(0) || '?'}
                         </div>
-                        <p className="text-sm font-normal text-foreground leading-tight">{row.name}</p>
+                        {tab === 'customers' ? (
+                          <Link
+                            href={`/settings/users-roles/customers/${row._id}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="text-sm font-normal text-foreground leading-tight hover:text-[var(--studio-primary)] hover:underline"
+                          >
+                            {row.name}
+                          </Link>
+                        ) : (
+                          <p className="text-sm font-normal text-foreground leading-tight">{row.name}</p>
+                        )}
                       </div>
                     </TableCell>
                     <TableCell className="py-3 px-4">
@@ -521,6 +536,14 @@ export default function CallbackReportPage() {
         onRefresh={fetchRows}
         initialLeadId={viewLeadId}
         viewOnly
+      />
+      <CustomerCallbackSidebar
+        row={viewCustomer}
+        onClose={() => setViewCustomer(null)}
+        onSaved={() => {
+          fetchRows()
+          fetchSummary()
+        }}
       />
     </MainLayout>
   )

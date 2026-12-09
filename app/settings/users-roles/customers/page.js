@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef, Suspense } from 'react'
 import { readPersistedListState, usePersistListState } from '@/lib/hooks/useListStatePersistence'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Plus, MoreHorizontal, Trash2, Pencil, ChevronDown, ExternalLink, SlidersHorizontal, X, Users, MapPin, Wallet, ListPlus } from 'lucide-react'
+import { Plus, MoreHorizontal, Trash2, Pencil, ChevronDown, ExternalLink, SlidersHorizontal, X, Users, MapPin, Wallet, ListPlus, Phone, Mail, MessageSquare } from 'lucide-react'
 import MainLayout from '@/components/layout/MainLayout'
 import SearchInput from '@/components/ui/search-input'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -15,6 +15,7 @@ import CustomersFilterPanel from '@/components/customers/CustomersFilterPanel'
 import CustomerSavedListsPanel from '@/components/customers/CustomerSavedListsPanel'
 import DynamicListFormDialog from '@/components/dynamic-list/DynamicListFormDialog'
 import DynamicListMemberSendDialog from '@/components/dynamic-list/DynamicListMemberSendDialog'
+import LeadCommunicationDialog from '@/components/leads/LeadCommunicationDialog'
 import BulkSendActionBar from '@/components/shared/BulkSendActionBar'
 import { RowsPerPage } from '@/components/shared/RowsPerPage'
 import {
@@ -490,6 +491,7 @@ function CustomersPageInner() {
   const leadReasonsLoadedRef = useRef(false)
 
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [communication, setCommunication] = useState(null) // { customer, channel }
   const [editingCustomer, setEditingCustomer] = useState(null)
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [deleting, setDeleting] = useState(false)
@@ -1161,6 +1163,7 @@ function CustomersPageInner() {
                 {showTotalSpend ? (
                   <TableHead className="text-[12px] font-semibold">Total spend</TableHead>
                 ) : null}
+                <TableHead className="text-[12px] font-semibold">Communication</TableHead>
                 <TableHead className="text-[12px] font-semibold">Next Lesson</TableHead>
                 <TableHead />
               </TableRow>
@@ -1168,13 +1171,13 @@ function CustomersPageInner() {
             <TableBody>
               {loading ? (
                 <TableRow>
-                  <TableCell colSpan={showTotalSpend ? 10 : 9} className="py-12 text-center">
+                  <TableCell colSpan={showTotalSpend ? 11 : 10} className="py-12 text-center">
                     <LoadingSpinner />
                   </TableCell>
                 </TableRow>
               ) : customers.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={showTotalSpend ? 10 : 9} className="py-14 text-center">
+                  <TableCell colSpan={showTotalSpend ? 11 : 10} className="py-14 text-center">
                     <div className="mx-auto flex max-w-xs flex-col items-center gap-3">
                       <div className="flex h-11 w-11 items-center justify-center rounded-full bg-primary/10">
                         <Users className="h-5 w-5 text-primary" />
@@ -1262,6 +1265,26 @@ function CustomersPageInner() {
                         {formatTotalSpend(customer)}
                       </TableCell>
                     ) : null}
+                    <TableCell onClick={(e) => e.stopPropagation()}>
+                      <div className="flex items-center gap-1 text-sm text-muted-foreground">
+                        {[
+                          { channel: 'Call', icon: Phone, count: customer.calls, label: 'calls' },
+                          { channel: 'Email', icon: Mail, count: customer.emails, label: 'emails' },
+                          { channel: 'SMS', icon: MessageSquare, count: customer.chats, label: 'messages' },
+                        ].map(({ channel, icon: Icon, count, label }) => (
+                          <button
+                            key={channel}
+                            type="button"
+                            onClick={() => setCommunication({ customer, channel })}
+                            title={`Open ${label}`}
+                            className="flex items-center gap-1 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--studio-primary)]/10 hover:text-[var(--studio-primary)]"
+                          >
+                            <Icon className="h-3.5 w-3.5" />
+                            {count ?? 0}
+                          </button>
+                        ))}
+                      </div>
+                    </TableCell>
                     <TableCell className="text-[12px] text-muted-foreground">
                       {customer.nextLesson ? formatDate(customer.nextLesson) : '—'}
                     </TableCell>
@@ -1368,6 +1391,16 @@ function CustomersPageInner() {
         entityLabel="customer"
         recipientType="Customer"
         onSent={clearSelection}
+      />
+
+      <LeadCommunicationDialog
+        lead={communication?.customer}
+        channel={communication?.channel}
+        contactType="Customer"
+        onClose={() => {
+          setCommunication(null)
+          fetchCustomers()
+        }}
       />
     </MainLayout>
   )

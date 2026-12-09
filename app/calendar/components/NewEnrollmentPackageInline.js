@@ -245,7 +245,7 @@ export default function NewEnrollmentPackageInline({
 
   useEffect(() => {
     api.get("/api/calendar-service?limit=200").then((res) => {
-      if (res.success && Array.isArray(res.data)) setCatalogServices(res.data);
+      if (res.success && Array.isArray(res.data)) setCatalogServices(res.data.filter((s) => s.isActive !== false));
     });
   }, []);
 
@@ -822,15 +822,27 @@ export default function NewEnrollmentPackageInline({
                       className="border-t border-border first:border-0"
                     >
                       <td className="px-2 py-1.5">
-                        <input
-                          type="text"
-                          value={s.serviceName}
-                          onChange={(e) =>
-                            updateSvc(s._key, "serviceName", e.target.value)
-                          }
-                          placeholder="Service name"
-                          className="h-7 w-full rounded border border-border bg-background px-2 text-[12px] outline-none focus:border-primary"
-                        />
+                        {/* A line's name follows its service. Typing over it (e.g. "Group
+                            Classes" on a Private Lesson line) sold private credits labelled as
+                            group ones, which group classes then wouldn't accept. */}
+                        {s.serviceCode ? (
+                          <span
+                            className="block h-7 truncate px-2 text-[12px] leading-7"
+                            title={s.serviceName || s.serviceCode}
+                          >
+                            {s.serviceName || s.serviceCode}
+                          </span>
+                        ) : (
+                          <input
+                            type="text"
+                            value={s.serviceName}
+                            onChange={(e) =>
+                              updateSvc(s._key, "serviceName", e.target.value)
+                            }
+                            placeholder="Service name"
+                            className="h-7 w-full rounded border border-border bg-background px-2 text-[12px] outline-none focus:border-primary"
+                          />
+                        )}
                       </td>
                       <td className="px-2 py-1.5">
                         <input

@@ -204,7 +204,7 @@ function ServicePicker({ catalogServices, onSelect }) {
 
 export default function NewEnrollmentPackageInline({
   teacherOptions = [],
-  packageTemplates = [],
+  packageTemplates: allPackageTemplates = [],
   /** Sell loose services with no package template — hides the package selector. */
   serviceOnly = false,
   /** When set, only package lines whose `serviceCode` is in this set are included. */
@@ -248,6 +248,22 @@ export default function NewEnrollmentPackageInline({
       if (res.success && Array.isArray(res.data)) setCatalogServices(res.data.filter((s) => s.isActive !== false));
     });
   }, []);
+
+  // A package is only sellable at the student's branch if every one of its
+  // services is offered there; otherwise the lessons could never be booked.
+  // Until the branch and catalog are known, show the list as it came.
+  const packageTemplates = useMemo(() => {
+    if (!locationID || catalogServices.length === 0) return allPackageTemplates;
+    const loc = String(locationID);
+    const offered = new Set(
+      catalogServices
+        .filter((s) => (s.locationID || []).some((l) => String(l?._id ?? l) === loc))
+        .map((s) => s.serviceCode),
+    );
+    return allPackageTemplates.filter((p) =>
+      (p.services || []).every((s) => !s.serviceCode || offered.has(s.serviceCode)),
+    );
+  }, [allPackageTemplates, catalogServices, locationID]);
 
   // Picking a package on the Packages tab adopts that package's billing type,
   // which may be one the Service tab doesn't offer. Switching tabs would then

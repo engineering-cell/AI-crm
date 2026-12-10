@@ -24,6 +24,9 @@ export const WEEKDAYS = [
 ]
 
 const todayLocal = () => new Date().toLocaleDateString('en-CA')
+// Staff can backdate a schedule this far, to fill in sessions it missed (matches the backend's BACKFILL_DAYS).
+const BACKFILL_DAYS = 14
+const earliestBackfill = () => new Date(Date.now() - BACKFILL_DAYS * 86400000).toLocaleDateString('en-CA')
 const idOf = (v) => (v && typeof v === 'object' ? v._id : v) || ''
 
 function classForm(lesson) {
@@ -448,11 +451,11 @@ export default function GroupClassDrawer({ open, onClose, lesson = null, schedul
                     <Input
                       id="gc-from"
                       type="date"
-                      min={todayLocal()}
+                      min={earliestBackfill()}
                       value={sched.effectiveFrom}
                       onChange={(e) => setS('effectiveFrom', e.target.value)}
                     />
-                    <p className="text-[11px] text-muted-foreground">Sessions before this date keep their current details.</p>
+                    <p className="text-[11px] text-muted-foreground">Sessions before this date keep their current details. A past date (up to 14 days back) also adds any sessions that are missing.</p>
                   </div>
                 )}
               </div>

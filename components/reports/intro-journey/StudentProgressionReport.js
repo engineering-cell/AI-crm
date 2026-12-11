@@ -46,19 +46,31 @@ function leadLessonsLeft(lead) {
   return `${lead.remaining} of ${lead.total} ${LESSON_TYPE_PLURAL[lead.type] || 'lessons'}`
 }
 
+const LESSON_TYPE_TITLE = { private: 'Privates', coaching: 'Coaching', group: 'Groups', party: 'Parties' }
+
+/** One row per lesson type: name, a bar of what's left, "4 / 5". Privates lead in the brand color. */
 function LessonsMeter({ remaining }) {
   if (!remaining || typeof remaining !== 'object') return null
-  const byType = remaining.byType || []
-  const lead = byType[0] || remaining
-  const used = lead.total - lead.remaining
-  const others = otherLessonsLeft(byType)
+  const types = remaining.byType?.length ? remaining.byType : [{ type: 'lessons', ...remaining }]
   return (
-    <div className="mt-2">
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden>
-        <div className="h-full bg-primary" style={{ width: `${(used / Math.max(1, lead.total)) * 100}%` }} />
-      </div>
-      <p className="mt-1 text-xs text-muted-foreground">{byType[0] ? leadLessonsLeft(lead) : `${lead.remaining} of ${lead.total} lessons`} left</p>
-      {others && <p className="text-xs text-muted-foreground">{others} left</p>}
+    <div className="mt-3 border-t pt-3">
+      <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Lessons left</p>
+      <dl className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1.5 text-xs">
+        {types.map((t, i) => (
+          <Fragment key={t.type}>
+            <dt className={i === 0 ? 'font-medium' : 'text-muted-foreground'}>{LESSON_TYPE_TITLE[t.type] || 'Lessons'}</dt>
+            <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
+              <div
+                className={cn('h-full rounded-full', i === 0 ? 'bg-primary' : 'bg-muted-foreground/40')}
+                style={{ width: `${(t.remaining / Math.max(1, t.total)) * 100}%` }}
+              />
+            </div>
+            <dd className={cn('text-right tabular-nums', i === 0 ? 'font-medium' : 'text-muted-foreground')}>
+              {t.remaining} / {t.total}
+            </dd>
+          </Fragment>
+        ))}
+      </dl>
     </div>
   )
 }

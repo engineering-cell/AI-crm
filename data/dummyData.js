@@ -20,7 +20,6 @@ export const branches = [
   { id: 'branch-18', name: 'Austin', city: 'Austin', state: 'TX', address: '246 Congress Ave', zipCode: '78701', phone: '(512) 555-0118', email: 'austin@danceacademy.com', status: 'active', createdAt: '2024-05-08' },
   { id: 'branch-19', name: 'Charlotte', city: 'Charlotte', state: 'NC', address: '135 Tryon St', zipCode: '28202', phone: '(704) 555-0119', email: 'charlotte@danceacademy.com', status: 'active', createdAt: '2024-06-15' },
   { id: 'branch-20', name: 'San Diego', city: 'San Diego', state: 'CA', address: '864 Harbor Dr', zipCode: '92101', phone: '(619) 555-0120', email: 'sandiego@danceacademy.com', status: 'active', createdAt: '2024-07-01' },
-  { id: 'branch-21', name: 'New Jersey', city: 'New Jersey', state: 'NJ', address: '123 Main St', zipCode: '07001', phone: '(201) 555-0121', email: 'newjersey@danceacademy.com', status: 'active', createdAt: '2024-08-01' },
 ]
 
 // Sample Users (distributed across branches)
